@@ -267,7 +267,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$modal.
 function viewHome() {
   const t = today();
   const notices = S.events.filter((e) => e.category === '공지').sort(byDate).reverse().slice(0, 3);
-  const week = [0, 1, 2, 3, 4, 5, 6].flatMap((i) => weeklyOn(addDays(t, i)));
+  const week = [0, 1, 2, 3, 4, 5, 6].flatMap((i) => [...sundayDigest(addDays(t, i)), ...weeklyOn(addDays(t, i))]);
   const upcoming = [...allEvents().filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t), ...week].sort(byDate).slice(0, 6);
   const sun = nextSunday();
   const lastAtt = [...S.attendance].sort(byDate).reverse()[0];
@@ -689,6 +689,13 @@ function sundayOn(day) {
   ];
 }
 const regularOn = (day) => [...sundayOn(day), ...weeklyOn(day)];
+/** 목록용: 그 주일 고정 일정을 한 줄로 묶음 */
+function sundayDigest(day) {
+  const items = sundayOn(day);
+  if (items.length < 2) return items;
+  return [{ id: `s-0-${day}`, date: day, category: REG, virtual: 'sunday', title: '농인선교부 주일 일정', time: items[0].time,
+    note: items.map((i) => `${i.time} ${i.title}`).join(' · ') }];
+}
 
 function weeklyForm() {
   const toText = (arr) => arr.map((w) => [DOW[w.dow], w.time, w.title].join(', ')).join('\n');
@@ -938,7 +945,7 @@ function eventForm(e, preset = {}) {
 
 const catKey = (c) => (c || '기타').replace(/[^가-힣a-z0-9]/gi, '');
 const allEvents = () => [...S.events, ...courseEvents()];
-const catOn = (c) => !ui.sched.only.size || ui.sched.only.has(c || '기타');
+const catOn = (c) => !ui.sched.only.size || ui.sched.only.has(c || '기타') || (c === REG && ui.sched.only.has('농인선교부'));
 const schedEvents = () => allEvents().filter((e) => catOn(e.category));
 /** 그날 일정 + 주중 고정 일정 */
 const dayEvents = (day) => [...(catOn(REG) ? regularOn(day) : []), ...schedEvents().filter((e) => onDay(e, day))].sort(byDate);
@@ -993,7 +1000,8 @@ function monthView() {
   }
   const selEvents = dayEvents(sel);
   const selRoles = S.roles.filter((r) => r.date === sel);
-  const inMonth = schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`).sort(byDate);
+  const inMonth = [...schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`),
+    ...(catOn(REG) ? sundaysOfMonth(y, m).flatMap(sundayDigest) : [])].sort(byDate);
   return `
     <div class="monthnav">
       <button class="icon" data-act="schedMonth" data-d="-1" aria-label="이전 달">◀</button>
