@@ -135,7 +135,7 @@ button { cursor: pointer; border: 0; background: none; }
 .contact { display: flex; gap: 8px; margin: 10px 0; }
 .cbtn { flex: 1; text-align: center; padding: 11px; border-radius: 10px; background: var(--c2); font-weight: 600; }
 .kv { display: flex; gap: 12px; padding: 6px 0; border-top: 1px dashed var(--bd); font-size: .92rem; }
-.kv span { width: 88px; color: var(--mu); flex-shrink: 0; }
+.kv span { width: 100px; color: var(--mu); flex-shrink: 0; }
 .kv b { font-weight: 500; word-break: break-all; }
 .note { background: var(--bg); padding: 10px; border-radius: 10px; white-space: pre-wrap; margin-top: 8px; font-size: .92rem; }
 .stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-top: 8px; }
@@ -309,3 +309,15 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .ytitle { color: var(--cc, var(--tx)); }
 .ytitle.cat-농인선교부 { font-weight: 700; }
 @media print { .filters { display: none; } }
+
+/* 구역편성 */
+.table-wrap.flat { margin-top: 10px; border: 1px solid var(--bd); }
+.zt td, .zt th { padding: 7px 4px; }
+.zgrid { display: grid; gap: 6px; margin-top: 10px; }
+.zcol { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.zh { font-size: .8rem; font-weight: 700; text-align: center; padding: 5px 2px; border-radius: 8px; background: var(--c2); color: var(--c); }
+.zh span { font-weight: 400; opacity: .8; }
+.club-어머니회 { background: #fbe5ee; color: #b03a6b; }
+.club-은장회 { background: #fbf0d9; color: #9a6a12; }
+.club-청년회 { background: #e2f3e8; color: #2e7d4f; }
+.zn { text-align: center; padding: 5px 2px; border-bottom: 1px solid var(--bd); color: var(--tx); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

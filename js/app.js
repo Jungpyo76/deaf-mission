@@ -8,6 +8,7 @@ import {
 
 /* ================= 상수 ================= */
 const MEMBER_STATUS = ['출석', '새가족', '장기결석', '이사·전출', '기타'];
+const CLUBS = ['봉사회', '어머니회', '은장회', '청년회'];
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['농인선교부', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
@@ -93,6 +94,7 @@ const VIEWS = {
   home: ['홈', viewHome],
   members: ['교인', viewMembers],
   member: ['교인 정보', viewMember],
+  zones: ['구역편성', viewZones],
   visits: ['심방·상담', viewVisits],
   attendance: ['출석', viewAttendance],
   stats: ['출석 통계', viewStats],
@@ -102,7 +104,7 @@ const VIEWS = {
   transport: ['차량', viewTransport],
   settings: ['설정', viewSettings],
 };
-const NAV_OF = { member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -272,9 +274,58 @@ function viewHome() {
 /* ================= 교인 ================= */
 function memberSubTabs(on) {
   return `<div class="seg">
-    <a href="#/members" class="${on === 'members' ? 'on' : ''}">교인 명단</a>
-    <a href="#/visits" class="${on === 'visits' ? 'on' : ''}">심방·상담 기록</a>
+    <a href="#/members" class="${on === 'members' ? 'on' : ''}">명단</a>
+    <a href="#/zones" class="${on === 'zones' ? 'on' : ''}">구역편성</a>
+    <a href="#/visits" class="${on === 'visits' ? 'on' : ''}">심방·상담</a>
   </div>`;
+}
+
+const zoneNames = () => [...new Set(S.members.map((m) => m.group).filter(Boolean))]
+  .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+const orgInfo = () => S.config.find((x) => x.key === 'org')?.value || {};
+
+function viewZones() {
+  const list = activeMembers();
+  const zones = [...new Set(list.map((m) => m.group || '미배정'))].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+  const clubsOf = (arr) => [...CLUBS, ...(arr.some((m) => !CLUBS.includes(m.club)) ? ['기타'] : [])];
+  const inClub = (arr, c) => arr.filter((m) => (c === '기타' ? !CLUBS.includes(m.club) : m.club === c));
+  const org = orgInfo();
+  const lead = (arr, word) => arr.filter((m) => (m.position || '').includes(word)).map((m) => m.name).join(', ');
+  const allClubs = clubsOf(list);
+  return `
+    ${memberSubTabs('zones')}
+    <h1 class="print-only">${new Date().getFullYear()}년 농인선교부 구역편성</h1>
+    <section class="card">
+      <div class="card-head"><h2>농인선교부</h2>
+        <span><button class="ghost small" data-act="editOrg">임원 수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
+      <div class="kv"><span>농인선교부장</span><b>${esc(org.head || '-')}</b></div>
+      <div class="kv"><span>농인회장</span><b>${esc(org.deafHead || lead(list, '농인회장') || '-')}</b></div>
+      <div class="table-wrap flat">
+        <table class="roles zt">
+          <thead><tr><th></th>${zones.map((z) => `<th>${esc(z)}</th>`).join('')}<th>합계</th></tr></thead>
+          <tbody>
+            ${allClubs.map((c) => `<tr><th>${c}</th>${zones.map((z) => `<td>${inClub(list.filter((m) => (m.group || '미배정') === z), c).length}</td>`).join('')}<td><b>${inClub(list, c).length}</b></td></tr>`).join('')}
+            <tr class="cur"><th>합계</th>${zones.map((z) => `<td><b>${list.filter((m) => (m.group || '미배정') === z).length}</b></td>`).join('')}<td><b>${list.length}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    ${zones.map((z) => {
+      const zm = list.filter((m) => (m.group || '미배정') === z);
+      const cl = clubsOf(zm);
+      return `<section class="card zone">
+        <div class="card-head"><h2>${esc(z)} <span class="muted small">${zm.length}명</span></h2></div>
+        <div class="small">구역장 <b>${esc(lead(zm, '구역장') || '-')}</b> · 조장 <b>${esc(lead(zm, '조장') || '-')}</b></div>
+        <div class="zgrid" style="grid-template-columns:repeat(${cl.length},1fr)">
+          ${cl.map((c) => {
+            const ms = inClub(zm, c).sort(byName);
+            return `<div class="zcol"><div class="zh club-${c}">${c} <span>${ms.length}</span></div>
+              ${ms.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}</a>`).join('') || '<span class="muted small zn">-</span>'}</div>`;
+          }).join('')}
+        </div>
+      </section>`;
+    }).join('') || empty('교인을 등록하면 구역편성이 나옵니다')}
+    <p class="muted small center">구역·회·직분(구역장, 조장)은 교인 정보에서 바꿉니다.</p>`;
 }
 
 function viewMembers() {
@@ -289,12 +340,12 @@ function viewMembers() {
       ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
     </div>
     ${list.length ? `<ul class="list members">${list.map((m) => `
-      <li class="member-item" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
+      <li class="member-item" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
         <a href="#/member/${m.id}" class="row">
           <div class="avatar">${esc((m.name || '?').slice(0, 1))}</div>
           <div class="grow">
             <div class="name">${esc(m.name)} ${m.status && m.status !== '출석' ? chip(m.status, 'st-' + m.status) : ''}</div>
-            <div class="muted small">${esc([m.group, m.phone].filter(Boolean).join(' · '))}</div>
+            <div class="muted small">${esc([m.group, m.club, m.position].filter(Boolean).join(' · '))}</div>
           </div>
           <div class="comm">${(m.comm || []).slice(0, 2).map((c) => chip(c, 'tiny')).join('')}</div>
         </a>
@@ -317,7 +368,10 @@ function applyMemberFilter() {
 const MEMBER_FIELDS = () => [
   { name: 'name', label: '이름', required: true },
   { name: 'status', label: '상태', type: 'select', options: MEMBER_STATUS, default: '출석' },
-  { name: 'group', label: '구역·소속', placeholder: '예: 1구역, 청년부' },
+  { name: 'group', label: '구역', type: 'datalist', options: zoneNames(), placeholder: '예: 1구역' },
+  { name: 'club', label: '회', type: 'select', options: ['', ...CLUBS] },
+  { name: 'position', label: '직분·임원', placeholder: '예: 구역장, 조장, 농인회장' },
+  { name: 'team', label: '팀 (팀별교제)', placeholder: '예: 1팀' },
   { name: 'gender', label: '성별', type: 'select', options: ['', '남', '여'] },
   { name: 'birth', label: '생년월일', type: 'date' },
   { name: 'phone', label: '연락처 (문자·영상통화)', type: 'tel', placeholder: '010-0000-0000' },
@@ -369,7 +423,8 @@ function viewMember(id) {
         <div class="avatar lg">${esc((m.name || '?').slice(0, 1))}</div>
         <div class="grow">
           <h2>${esc(m.name)} ${m.status ? chip(m.status, 'st-' + m.status) : ''}</h2>
-          <div class="muted">${esc([m.group, m.gender].filter(Boolean).join(' · '))}</div>
+          <div class="muted">${esc([m.group, m.club, m.team, m.gender].filter(Boolean).join(' · '))}</div>
+          ${m.position ? `<div class="small"><b>${esc(m.position)}</b></div>` : ''}
         </div>
         <button class="ghost small" data-act="editMember" data-id="${id}">수정</button>
       </div>
@@ -1396,6 +1451,18 @@ const ACTIONS = {
     const d = parse(el.dataset.date);
     Object.assign(ui.roles, { y: d.getFullYear(), m: d.getMonth() + 1 });
     location.hash = '#/sunday';
+  },
+  editOrg: () => {
+    const o = orgInfo();
+    openForm({
+      title: '농인선교부 임원',
+      fields: [
+        { name: 'head', label: '농인선교부장' },
+        { name: 'deafHead', label: '농인회장' },
+      ],
+      values: o,
+      onSubmit: (d) => store.set('config', 'org', { key: 'org', value: d }),
+    });
   },
   editRoleTypes: () => {
     const c = S.config.find((x) => x.key === 'roleTypes');
