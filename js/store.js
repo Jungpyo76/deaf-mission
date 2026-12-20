@@ -34,7 +34,7 @@ function localBackend() {
     (subs[c] || []).forEach((f) => f(read(c)));
   });
   return {
-    async init() { return { user: { email: '', name: '체험 모드' } }; },
+    async init() { return { user: { email: '', name: '체험 모드', local: true, roles: ['admin'], enabled: true } }; },
     subscribe(c, cb) {
       (subs[c] ||= []).push(cb);
       cb(read(c));
@@ -53,6 +53,17 @@ function localBackend() {
       write(c, read(c).map((x) => (x.id === id ? { ...x, ...patch, id } : x)));
     },
     async remove(c, id) { write(c, read(c).filter((x) => x.id !== id)); },
+    /** 최신 값을 읽어 바꾸기 (체험 모드는 한 기기라 그대로 처리) */
+    async transaction(c, id, fn) {
+      const cur = read(c).find((x) => x.id === id) || null;
+      const next = await fn(cur);
+      if (next) write(c, [...read(c).filter((x) => x.id !== id), { ...next, id }]);
+      return next;
+    },
+    watchSelf() { return () => {}; },
+    async audit(entry) {
+      write('audit', [...read('audit').slice(-499), { ...entry, id: newId(), by: '체험 모드', at: Date.now() }]);
+    },
     async signIn() {},
     async signOut() {},
   };
@@ -69,6 +80,7 @@ async function firebaseBackend() {
   const app = initializeApp(firebaseConfig);
   const auth = fa.getAuth(app);
   const db = fs.getFirestore(app);
+  let email = '';
   const clean = (o) => {
     const r = { ...o };
     delete r.id;
@@ -83,18 +95,42 @@ async function firebaseBackend() {
         const un = fa.onAuthStateChanged(auth, (u) => { un(); res(u); });
       });
       if (!user) return { needLogin: true };
-      const email = (user.email || '').toLowerCase();
+      email = (user.email || '').toLowerCase();
+      let acct;
       try {
         const snap = await fs.getDoc(fs.doc(db, 'allowed', email));
         if (!snap.exists()) return { denied: true, user: { email } };
-      } catch {
-        return { denied: true, user: { email } };
+        acct = snap.data();
+      } catch (e) {
+        // 권한 거부 = 미등록(또는 규칙상 접근 불가), 그 밖 = 연결 문제
+        if (e.code === 'permission-denied') return { denied: true, user: { email } };
+        return { error: '서버에 연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.', user: { email } };
       }
-      return { user: { email, name: user.displayName || email } };
+      const u = { email, uid: user.uid, name: acct.name || user.displayName || email, roles: acct.roles, enabled: acct.enabled };
+      if (acct.enabled === false) return { disabled: true, user: u };
+      return { user: u };
     },
-    subscribe(c, cb) {
+    subscribe(c, cb, onErr) {
       return fs.onSnapshot(fs.collection(db, c), (s) =>
-        cb(s.docs.map((d) => ({ ...d.data(), id: d.id }))));
+        cb(s.docs.map((d) => ({ ...d.data(), id: d.id }))), (e) => onErr?.(e));
+    },
+    /** 트랜잭션: 서버의 최신 값을 읽어 fn으로 바꾼 뒤 저장 (동시 저장 충돌 방지) */
+    transaction(c, id, fn) {
+      const ref = fs.doc(db, c, id);
+      return fs.runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const next = await fn(snap.exists() ? { ...snap.data(), id } : null);
+        if (next) tx.set(ref, clean(next));
+        return next;
+      });
+    },
+    /** 내 계정 문서 감시 (권한 회수·변경 즉시 반영) */
+    watchSelf(cb) {
+      return fs.onSnapshot(fs.doc(db, 'allowed', email), (s) => cb(s.exists() ? s.data() : null), (e) => { if (e?.code === 'permission-denied') cb(null); });
+    },
+    /** 변경 이력: 민감 내용 없이 종류·문서 ID·바뀐 항목 이름만. 실패해도 작업은 계속 */
+    audit(entry) {
+      return fs.addDoc(fs.collection(db, 'audit'), { ...entry, by: email, at: fs.serverTimestamp() }).catch(() => {});
     },
     async add(c, obj) {
       const r = await fs.addDoc(fs.collection(db, c), { ...clean(obj), createdAt: Date.now() });
@@ -145,6 +181,9 @@ export const add = (...a) => backend.add(...a);
 export const set = (...a) => backend.set(...a);
 export const update = (...a) => backend.update(...a);
 export const remove = (...a) => backend.remove(...a);
+export const transaction = (...a) => backend.transaction(...a);
+export const watchSelf = (cb) => backend.watchSelf(cb);
+export const audit = (type, col, docId, fields = []) => backend.audit({ type, col, docId: String(docId || ''), fields });
 export const signIn = () => backend.signIn();
 export const signOut = () => backend.signOut();
 export const pushToken = () => (backend.pushToken ? backend.pushToken() : Promise.reject(new Error('체험 모드에서는 휴대폰 알림을 쓸 수 없습니다')));

@@ -1,4 +1,5 @@
 import * as store from './store.js';
+import { ROLES, ROLE_LABEL, rolesOf, isEnabled, can, readableCols, canView, keepsAdmin } from './permissions.js';
 import { PRESET_2027 } from './presets/2027.js';
 const PRESETS = [PRESET_2027];
 import {
@@ -64,12 +65,22 @@ async function boot() {
   }
   if (r.needLogin) return renderLogin();
   if (r.denied) return renderDenied(r.user);
+  if (r.disabled) return renderDisabled(r.user);
+  if (r.error) return renderConnError(r.error);
   user = r.user;
-  const cols = store.mode === 'firebase' ? [...COLS, 'allowed'] : COLS;
-  cols.forEach((c) => store.subscribe(c, (rows) => {
-    S[c] = c === 'attendance' ? rows.map((a) => (OLD_SERVICE[a.service] ? { ...a, service: OLD_SERVICE[a.service] } : a)) : rows;
-    scheduleRender();
-  }));
+  startSubs();
+  // 내 계정 문서가 바뀌면(권한 회수·중지·역할 변경) 즉시 반영
+  store.watchSelf((acct) => {
+    if (!user || user.local) return;
+    if (!acct || !isEnabled(acct)) return revoke(acct ? 'disabled' : 'denied');
+    const next = rolesOf(acct);
+    if (next.join() !== rolesOf(user).join()) {
+      user = { ...user, roles: next, name: acct.name || user.name };
+      stopSubs();
+      startSubs();
+      toast('권한이 바뀌어 화면을 새로 불러왔습니다');
+    }
+  });
   window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
   document.body.classList.remove('loading');
   render();
@@ -77,6 +88,39 @@ async function boot() {
     await sampleData(true);
     for (const e of PRESET_2027.events) await store.set('events', e.id, e);
   }
+}
+
+/* ---- 구독: 권한상 읽을 수 있는 컬렉션만 ---- */
+let unsubs = [];
+const loadState = { failed: new Set() };
+function startSubs() {
+  const cols = readableCols(user, store.mode === 'firebase' ? [...COLS, 'allowed'] : COLS);
+  loadState.failed.clear();
+  unsubs = cols.map((c) => store.subscribe(c, (rows) => {
+    loadState.failed.delete(c);
+    S[c] = c === 'attendance' ? rows.map((a) => (OLD_SERVICE[a.service] ? { ...a, service: OLD_SERVICE[a.service] } : a)) : rows;
+    scheduleRender();
+  }, (err) => {
+    loadState.failed.add(c);
+    console.warn('구독 실패', c, err?.code || '');
+    scheduleRender();
+  }));
+}
+function stopSubs() {
+  unsubs.forEach((u) => { try { if (typeof u === 'function') u(); } catch { /* 무시 */ } });
+  unsubs = [];
+  Object.keys(S).forEach((k) => { S[k] = []; });
+}
+/** 접근 회수: 구독 해제, 메모리의 데이터 지움, 안내 화면 */
+function revoke(kind) {
+  stopSubs();
+  ui.att = null;
+  ui.bulk = null;
+  closeModal();
+  const u = user;
+  user = null;
+  document.body.classList.add('bare');
+  if (kind === 'disabled') renderDisabled(u); else renderDenied(u);
 }
 
 function renderLogin() {
@@ -98,6 +142,29 @@ function renderDenied(u) {
       <p><b>${esc(u?.email)}</b></p>
       <p>선교부 담당자에게 이 이메일을 봉사자로 등록해 달라고 요청하세요.</p>
       <button class="ghost" data-act="signout">다른 계정으로 로그인</button>
+    </div>`;
+}
+
+function renderDisabled(u) {
+  document.body.classList.add('bare');
+  $main.innerHTML = `
+    <div class="login">
+      <div class="logo">⏸️</div>
+      <h1>사용이 중지된 계정입니다</h1>
+      <p><b>${esc(u?.email || '')}</b></p>
+      <p>다시 사용하려면 선교부 관리자에게 문의하세요.</p>
+      <button class="ghost" data-act="signout">로그아웃</button>
+    </div>`;
+}
+function renderConnError(msg) {
+  document.body.classList.add('bare');
+  $main.innerHTML = `
+    <div class="login">
+      <div class="logo">📡</div>
+      <h1>연결할 수 없습니다</h1>
+      <p>${esc(msg)}</p>
+      <button class="primary big" onclick="location.reload()">다시 시도</button>
+      <button class="ghost" data-act="signout">로그아웃</button>
     </div>`;
 }
 
@@ -133,12 +200,13 @@ const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu
 function render() {
   if (!user) return;
   const [page = 'home', ...args] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  const [title, view] = VIEWS[page] || VIEWS.home;
+  let [title, view] = VIEWS[page] || VIEWS.home;
+  if (!canView(user, page)) [title, view] = ['권한 없음', viewNoAccess];
   $title.textContent = title;
   document.body.dataset.page = VIEWS[page] ? page : 'home';
   // 다시 그려도 가로로 밀어 둔 버튼 줄의 위치는 그대로
   const keep = Object.fromEntries([...$main.querySelectorAll('.filters')].map((f) => [f.getAttribute('aria-label'), f.scrollLeft]));
-  $main.innerHTML = (store.mode === 'local' && page === 'home' ? localBanner() : '') + view(...args.map(decodeURIComponent));
+  $main.innerHTML = (store.mode === 'local' && page === 'home' ? localBanner() : '') + loadBanner() + view(...args.map(decodeURIComponent));
   $main.querySelectorAll('.filters').forEach((f) => { const x = keep[f.getAttribute('aria-label')]; if (x) f.scrollLeft = x; });
   document.querySelectorAll('nav.tabs a').forEach((a) =>
     a.classList.toggle('on', a.dataset.page === (NAV_OF[page] || page) || (!VIEWS[page] && a.dataset.page === 'home')));
@@ -157,7 +225,42 @@ function fitCats() {
   if (w.classList.contains('open')) w.classList.toggle('fits', [...f.children].every((c) => c.offsetTop === f.firstElementChild.offsetTop));
 }
 window.addEventListener('resize', () => fitCats());
+const viewNoAccess = () => `<section class="card"><h2>🔒 권한이 없습니다</h2>
+  <p>이 화면을 볼 권한이 없습니다. 필요하면 선교부 관리자에게 요청하세요.</p><a href="#/home" class="ghost">홈으로</a></section>`;
+const loadBanner = () => (loadState.failed.size
+  ? `<div class="banner warn" role="alert">일부 자료를 불러오지 못했습니다. 연결 상태를 확인하고 <button class="ghost small" onclick="location.reload()">다시 불러오기</button></div>` : '');
+
+/** 버튼(data-act) → 필요한 권한. 화면 숨김은 편의일 뿐이며 실제 보호는 firestore.rules */
+const ACT_PERM = {
+  addMember: 'members.write', editMember: 'members.write',
+  addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
+  attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
+  addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write',
+  addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
+  editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
+  addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
+  editOrg: 'schedule.write', editRoleTypes: 'schedule.write',
+  editTransport: 'transport.write', editTransportCfg: 'transport.write',
+  addAllowed: 'accounts.manage', removeAllowed: 'accounts.manage', editAccount: 'accounts.manage', toggleAccount: 'accounts.manage',
+  exportData: 'backup', showAudit: 'audit.read',
+};
+const actAllowed = (act) => !ACT_PERM[act] || can(user, ACT_PERM[act]);
+/** 권한 없는 버튼 숨기기, 권한 없는 화면 링크 숨기기 */
+function applyPerms(root = document) {
+  root.querySelectorAll('[data-act]').forEach((el) => {
+    if (actAllowed(el.dataset.act)) return;
+    if (el.tagName === 'BUTTON') el.hidden = true;
+    else { el.removeAttribute('data-act'); el.classList.remove('tap'); }
+  });
+  root.querySelectorAll('[data-perm]').forEach((el) => { el.hidden = !can(user, el.dataset.perm); });
+  root.querySelectorAll('a[href^="#/"]').forEach((a) => {
+    const pg = a.getAttribute('href').replace(/^#\/?/, '').split('/')[0];
+    if (!canView(user, pg)) a.hidden = true;
+  });
+}
 function afterRender(page) {
+  applyPerms();
   if (page === 'schedule') fitCats();
   if (page === 'members') applyMemberFilter();
   if (page === 'notify') markNotifySeen(); else updateBell();
@@ -198,9 +301,10 @@ function fieldHtml(f, v) {
     }
     case 'checks': {
       const arr = Array.isArray(val) ? val : [];
-      return `<div class="field full"><span class="lab">${esc(f.label)}</span><div class="checks">${f.options
-        .map((o) => `<label class="check"><input type="checkbox" name="${f.name}" value="${esc(o)}" ${arr.includes(o) ? 'checked' : ''}><span>${esc(o)}</span></label>`)
-        .join('')}</div></div>`;
+      const opts = f.options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+      return `<div class="field full"><span class="lab">${esc(f.label)}</span><div class="checks">${opts
+        .map((o) => `<label class="check"><input type="checkbox" name="${f.name}" value="${esc(o.value)}" ${arr.includes(o.value) ? 'checked' : ''}><span>${esc(o.label)}</span></label>`)
+        .join('')}</div>${f.help ? `<p class="muted small">${f.help}</p>` : ''}</div>`;
     }
     case 'datalist': {
       const lid = id + '_list';
@@ -368,12 +472,12 @@ function viewHome() {
       <ul class="list">${openTodos().slice(0, 4).map((t) => todoLi(t, true)).join('')}</ul>
     </section>` : ''}
 
-    <section class="card">
+    <section class="card" data-perm="attendance.read">
       <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/attendance" class="more">출석 체크</a></div>
       ${lastAtt ? `<p><b>${fmt(lastAtt.date)} ${esc(lastAtt.service)}</b> · 성도 ${(lastAtt.present || []).length}명${lastAtt.guests ? ` + 방문 ${lastAtt.guests}명` : ''}</p>` : empty('출석 기록이 없습니다')}
     </section>
 
-    <section class="card">
+    <section class="card" data-perm="visits.read">
       <div class="card-head"><h2>🏠 최근 심방·상담</h2><a href="#/visits" class="more">전체</a></div>
       ${recentVisits.length ? `<ul class="list">${recentVisits.map(visitLi).join('')}</ul>` : empty('기록이 없습니다')}
     </section>
@@ -566,7 +670,7 @@ function viewMember(id) {
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
 
-    <section class="card">
+    <section class="card" data-perm="attendance.read">
       <h2>출석</h2>
       <div class="stats3">
         <div><b>${r.total ? Math.round((r.n / r.total) * 100) : 0}%</b><span>최근 12주 주일</span></div>
@@ -576,7 +680,7 @@ function viewMember(id) {
       ${roleCount ? `<p class="muted small">역할 섬김 ${roleCount}회</p>` : ''}
     </section>
 
-    <section class="card">
+    <section class="card" data-perm="visits.read">
       <div class="card-head"><h2>심방·상담 기록 ${visits.length}</h2>
         <button class="ghost small" data-act="addVisit" data-member="${id}">＋ 기록</button></div>
       ${visits.length ? `<ul class="list">${visits.map((v) => visitLi(v, true)).join('')}</ul>` : empty('기록이 없습니다')}
@@ -1884,13 +1988,11 @@ function viewSettings() {
     </section>
 
     ${fb ? `<section class="card">
-      <h2>봉사자 (접근 허용 계정)</h2>
-      <p class="muted small">여기 등록된 Google 계정만 앱에 들어올 수 있습니다.</p>
-      <ul class="list">${[...S.allowed].sort((a, b) => a.id.localeCompare(b.id)).map((a) => `
-        <li class="row"><div class="grow">${esc(a.name || '')} <span class="muted small">${esc(a.id)}</span></div>
-        ${a.id === user.email ? chip('나') : `<button class="ghost small" data-act="removeAllowed" data-id="${esc(a.id)}">삭제</button>`}</li>`).join('')}</ul>
-      <button class="ghost" data-act="addAllowed">＋ 봉사자 추가</button>
+      <h2>내 권한</h2>
+      <div class="chips">${rolesOf(user).map((r) => chip(ROLE_LABEL[r] || r)).join('')}</div>
     </section>` : ''}
+
+    ${fb && can(user, 'accounts.manage') ? accountsCard() : ''}
 
     <section class="card">
       <h2>🔔 알림</h2>
@@ -1932,7 +2034,7 @@ function viewSettings() {
       }).join('')}
     </section>
 
-    <section class="card">
+    <section class="card" data-perm="backup">
       <h2>백업</h2>
       <p class="muted small">모든 데이터를 파일(JSON)로 내보내거나, 내보낸 파일을 다시 가져올 수 있습니다.</p>
       <div class="row gap wrap">
@@ -1942,7 +2044,7 @@ function viewSettings() {
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" data-perm="members.write">
       <h2>📷 사진 한꺼번에 넣기</h2>
       <p class="muted small">사진 묶음 파일(JSON)이나 사진 여러 장을 고른 뒤, 사진마다 성도 이름을 골라 한 번에 넣습니다.</p>
       <label class="ghost btnlike">사진·파일 고르기<input type="file" id="bulkFile" accept="application/json,.json,image/*" multiple hidden></label>
@@ -1953,6 +2055,60 @@ function viewSettings() {
       <p class="small">• 아이폰(사파리): 공유 버튼 → <b>홈 화면에 추가</b><br>• 안드로이드(크롬): ⋮ 메뉴 → <b>홈 화면에 추가</b></p>
     </section>
     <p class="muted small center">대구교회 농인선교부 관리 앱</p>`;
+}
+
+/* ---- 계정·권한 관리 (관리자) ---- */
+function accountsCard() {
+  const list = [...S.allowed].sort((a, b) => (isEnabled(b) - isEnabled(a)) || a.id.localeCompare(b.id));
+  const admins = list.filter((a) => isEnabled(a) && rolesOf(a).includes('admin')).length;
+  return `<section class="card">
+      <h2>봉사자 계정·권한</h2>
+      <p class="muted small">여기 등록된 Google 계정만 앱에 들어올 수 있습니다. 새 계정은 <b>일반 열람</b>으로 시작하며, 필요한 업무 권한만 더해 주세요.
+        활성 관리자는 최소 1명이 남아야 합니다 (현재 ${admins}명).</p>
+      <ul class="list">${list.map((a) => `
+        <li class="row ${isEnabled(a) ? '' : 'off'}"><div class="grow">
+          <div>${esc(a.name || '(이름 없음)')} ${a.id === user.email ? chip('나') : ''} ${isEnabled(a) ? '' : chip('중지됨', 'warn')}</div>
+          <div class="muted small">${esc(a.id)}</div>
+          <div class="chips">${rolesOf(a).map((r) => chip(ROLE_LABEL[r] || r, 'tiny')).join('')}${Array.isArray(a.roles) && a.roles.length ? '' : ' <span class="muted small">(역할 미지정 → 일반 열람)</span>'}</div>
+        </div>
+        <button class="ghost small" data-act="editAccount" data-id="${esc(a.id)}">권한</button></li>`).join('')}</ul>
+      <button class="ghost" data-act="addAllowed">＋ 봉사자 추가</button>
+      <details class="small"><summary>권한 설명</summary>
+        <ul>${ROLES.map((r) => `<li><b>${esc(r.label)}</b> — ${esc(r.desc)}</li>`).join('')}</ul></details>
+    </section>`;
+}
+
+/** 계정 저장 전 확인: 마지막 관리자 보호 (규칙에서도 자기 자신은 막지만, 다른 관리자 해제는 여기서 막음) */
+function guardAdmin(id, next) {
+  if (!keepsAdmin(S.allowed, id, next)) throw new Error('활성 관리자가 최소 1명 남아야 합니다');
+}
+
+function accountForm(acct) {
+  const id = acct.id;
+  openForm({
+    title: '계정 권한',
+    fields: [
+      { name: 'name', label: '이름' },
+      { name: 'roles', label: '업무 권한 (여러 개 가능)', type: 'checks', options: ROLES.map((r) => ({ value: r.key, label: r.label })),
+        help: '관리자·심방 담당은 민감 정보를 볼 수 있습니다. 꼭 필요한 사람에게만 주세요.' },
+      { name: 'enabled', label: '사용 상태', type: 'select', options: [{ value: 'on', label: '사용' }, { value: 'off', label: '중지 (로그인해도 들어올 수 없음)' }] },
+    ],
+    values: { name: acct.name || '', roles: rolesOf(acct), enabled: isEnabled(acct) ? 'on' : 'off' },
+    onSubmit: async ({ name, roles, enabled }) => {
+      const next = { name, roles: roles.length ? roles : ['viewer'], enabled: enabled === 'on' };
+      guardAdmin(id, next);
+      const before = rolesOf(acct);
+      if (next.roles.includes('admin') && !before.includes('admin') && !await ask(`${id} 계정에 관리자 권한(계정·백업 관리)을 줄까요?`)) throw new Error('취소했습니다');
+      await store.update('allowed', id, { ...next, updatedBy: user.email, updatedAt: Date.now() });
+      const changed = ['name', 'roles', 'enabled'].filter((k) => JSON.stringify(next[k]) !== JSON.stringify(k === 'roles' ? before : k === 'enabled' ? isEnabled(acct) : acct.name || ''));
+      store.audit('account.update', 'allowed', id, changed);
+    },
+    onDelete: id === user.email ? null : async () => {
+      guardAdmin(id, null);
+      await store.remove('allowed', id);
+      store.audit('account.delete', 'allowed', id);
+    },
+  });
 }
 
 async function exportData() {
@@ -2328,11 +2484,14 @@ const ACTIONS = {
       { name: 'email', label: 'Google 계정 이메일', type: 'email', required: true },
       { name: 'name', label: '이름' },
     ],
-    onSubmit: ({ email, name }) => store.set('allowed', email.toLowerCase(), { name, addedBy: user.email, addedAt: Date.now() }),
+    onSubmit: async ({ email, name }) => {
+      const id = email.trim().toLowerCase();
+      if (S.allowed.some((a) => a.id === id)) throw new Error('이미 등록된 계정입니다');
+      await store.set('allowed', id, { name, roles: ['viewer'], enabled: true, addedBy: user.email, addedAt: Date.now() });
+      store.audit('account.create', 'allowed', id, ['roles', 'enabled']);
+    },
   }),
-  removeAllowed: async (el) => {
-    if (await ask(`${el.dataset.id} 계정의 접근을 막을까요?`)) store.remove('allowed', el.dataset.id);
-  },
+  editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,
 };
@@ -2343,6 +2502,7 @@ document.addEventListener('click', (e) => {
   const link = e.target.closest('a[href]');
   if (link && el.contains(link) && link !== el) return; // 카드 안의 링크는 링크대로
   const fn = ACTIONS[el.dataset.act];
+  if (fn && user && !actAllowed(el.dataset.act)) { e.preventDefault(); toast('권한이 없습니다'); return; }
   if (fn) {
     e.preventDefault();
     fn(el);
@@ -2383,6 +2543,7 @@ document.addEventListener('change', async (e) => {
     loadBulk([...e.target.files]);
     e.target.value = '';
   } else if (id === 'importFile' && e.target.files[0]) {
+    if (!can(user, 'backup')) { toast('권한이 없습니다'); e.target.value = ''; return; }
     importData(e.target.files[0]);
     e.target.value = '';
   }
