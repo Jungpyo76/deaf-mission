@@ -414,8 +414,7 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 
 /* 정기·수어교육 */
 .cat-수어교육 { --cc: #0f7c86; --cb: #dff3f4; }
-.cat-정기 { --cc: #6b7685; --cb: #f1f3f5; }
-.ev.cat-정기 { font-style: italic; }
+.cat-농인선교부정기 { --cc: #5a4a8a; --cb: #eeeaf6; }
 .course { display: block; color: var(--tx); }
 .prog-bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
 .prog-bar i { display: block; height: 100%; background: #0f7c86; }

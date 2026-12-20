@@ -13,7 +13,7 @@ const KINDS = ['농인', '봉사자'];
 const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
-const EVENT_CATS = ['농인선교부', '수어교육', '정기', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
+const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 const SERVICES = ['주일예배', '오후예배', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
 const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'config'];
@@ -665,10 +665,28 @@ const DEFAULT_WEEKLY = [
   { dow: 4, time: '19:30', title: '봉사자 교제' },
 ];
 const DOW = '일월화수목금토';
+const REG = '농인선교부 정기';
 const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAULT_WEEKLY;
 /** 그날의 주중 고정 일정 (달력 표시용 가상 일정) */
 const weeklyOn = (day) => weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
-  .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: '정기', virtual: 'weekly' }));
+  .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: REG, virtual: 'weekly' }));
+
+/** 주일 고정 일정 (봉사자 모임 · 말씀 예배 · 오후 교제) — 주일 순서 설정에서 만들어짐 */
+function sundayOn(day) {
+  if (parse(day).getDay() !== 0) return [];
+  const T = tpl();
+  const p = sundayPlan(day);
+  const base = { date: day, category: REG, virtual: 'sunday' };
+  if (p.off) return [{ ...base, id: `s-0-${day}`, title: '주일 특별 일정', note: p.note }];
+  const who = T.worshipOrder.map((o) => [o, personsFor(day, o)]).filter(([, n]) => n).map(([o, n]) => `${o} ${n}`).join(' · ');
+  const extras = p.extras.join(', ');
+  return [
+    { ...base, id: `s-1-${day}`, time: T.meetTime, title: T.meetTitle, note: p.meetNote },
+    { ...base, id: `s-2-${day}`, time: T.worshipTime, title: T.worshipTitle, note: [who, extras && `추가: ${extras}`].filter(Boolean).join(' / ') },
+    { ...base, id: `s-3-${day}`, time: T.fellowshipTime, title: `${T.fellowshipTitle}${p.fellowship ? ` · ${p.fellowship}` : ''}`, note: p.fellowshipNote },
+  ];
+}
+const regularOn = (day) => [...sundayOn(day), ...weeklyOn(day)];
 
 function weeklyForm() {
   const toText = (arr) => arr.map((w) => [DOW[w.dow], w.time, w.title].join(', ')).join('\n');
@@ -921,14 +939,14 @@ const allEvents = () => [...S.events, ...courseEvents()];
 const catOn = (c) => !ui.sched.only.size || ui.sched.only.has(c || '기타');
 const schedEvents = () => allEvents().filter((e) => catOn(e.category));
 /** 그날 일정 + 주중 고정 일정 */
-const dayEvents = (day) => [...(catOn('정기') ? weeklyOn(day) : []), ...schedEvents().filter((e) => onDay(e, day))].sort(byDate);
+const dayEvents = (day) => [...(catOn(REG) ? regularOn(day) : []), ...schedEvents().filter((e) => onDay(e, day))].sort(byDate);
 
 function catFilter() {
   const evs = allEvents();
-  const cats = EVENT_CATS.filter((c) => (c === '정기' ? weeklyCfg().length : evs.some((e) => (e.category || '기타') === c)));
+  const cats = EVENT_CATS.filter((c) => (c === REG ? true : evs.some((e) => (e.category || '기타') === c)));
   if (cats.length < 2) return '';
   const only = ui.sched.only;
-  const n = (c) => (c === '정기' ? '매주' : evs.filter((e) => (e.category || '기타') === c).length);
+  const n = (c) => (c === REG ? '매주' : evs.filter((e) => (e.category || '기타') === c).length);
   return `<div class="filters catf" role="group" aria-label="분류 골라 보기">
     <button class="fchip ${only.size ? '' : 'on'}" data-act="catAll" aria-pressed="${!only.size}">전체</button>
     ${cats.map((c) => `<button class="fchip pick cat-${catKey(c)} ${only.has(c) ? 'on' : ''}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${only.has(c)}"><i class="dot"></i>${esc(c)} <span class="cnt">${n(c)}</span></button>`).join('')}
@@ -959,7 +977,9 @@ function monthView() {
   for (let i = 0; i < lead; i++) cells.push('<div class="cell blank"></div>');
   for (let d = 1; d <= days; d++) {
     const day = `${y}-${pad(m)}-${pad(d)}`;
-    const evs = dayEvents(day);
+    const all = dayEvents(day);
+    const isReg = (e) => e.virtual === 'weekly' || e.virtual === 'sunday';
+    const evs = [...all.filter((e) => !isReg(e)), ...all.filter(isReg)]; // 칸에는 특별 일정을 먼저
     const hasRole = S.roles.some((r) => r.date === day);
     const dow = (lead + d - 1) % 7;
     cells.push(`<button class="cell ${day === t ? 'today' : ''} ${day === sel ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" data-act="pickDay" data-date="${day}">
@@ -1733,6 +1753,7 @@ const ACTIONS = {
   editEvent: (el) => {
     const id = el.dataset.id;
     if (id.startsWith('w-')) return weeklyForm();
+    if (id.startsWith('s-')) { ACTIONS.gotoSunday({ dataset: { date: id.slice(4) } }); return; }
     if (id.startsWith('c-')) { location.hash = `#/edu/${id.split('-')[1]}`; return; }
     eventForm(S.events.find((e) => e.id === id));
   },
