@@ -36,7 +36,14 @@ if (!SA.private_key || !SA.client_email || !SA.project_id) {
   console.log('서비스 계정 JSON에 private_key·client_email·project_id가 없습니다. Firebase 콘솔 → 서비스 계정 → 새 비공개 키 생성으로 받은 파일인지 확인하세요.');
   process.exit(1);
 }
-SA.private_key = SA.private_key.replace(/\\n/g, '\n');
+/** 개인 키 다시 정리: 줄바꿈이 빠지거나 공백·\\n으로 바뀌어도 원래 PEM 모양으로 */
+function fixPem(k) {
+  const m = String(k).replace(/\\+n/g, '\n').match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
+  if (!m) return k;
+  const body = m[2].replace(/[^A-Za-z0-9+/=]/g, '');
+  return `-----BEGIN ${m[1]}-----\n${body.match(/.{1,64}/g).join('\n')}\n-----END ${m[1]}-----\n`;
+}
+SA.private_key = fixPem(SA.private_key);
 const PID = SA.project_id;
 const DB = `https://firestore.googleapis.com/v1/projects/${PID}/databases/(default)/documents`;
 
