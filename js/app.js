@@ -9,6 +9,8 @@ import {
 /* ================= 상수 ================= */
 const MEMBER_STATUS = ['출석', '새가족', '장기결석', '이사·전출', '기타'];
 const CLUBS = ['봉사회', '어머니회', '은장회', '청년회'];
+const KINDS = ['농인', '봉사자'];
+const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['농인선교부', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
@@ -22,6 +24,7 @@ let user = null;
 const ui = {
   memberSearch: '',
   memberStatus: '전체',
+  memberKind: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
   sched: { hidden: new Set(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
@@ -285,7 +288,8 @@ const zoneNames = () => [...new Set(S.members.map((m) => m.group).filter(Boolean
 const orgInfo = () => S.config.find((x) => x.key === 'org')?.value || {};
 
 function viewZones() {
-  const list = activeMembers();
+  const list = activeMembers().filter(isDeaf);
+  const vols = activeMembers().filter((m) => !isDeaf(m));
   const zones = [...new Set(list.map((m) => m.group || '미배정'))].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
   const clubsOf = (arr) => [...CLUBS, ...(arr.some((m) => !CLUBS.includes(m.club)) ? ['기타'] : [])];
   const inClub = (arr, c) => arr.filter((m) => (c === '기타' ? !CLUBS.includes(m.club) : m.club === c));
@@ -299,6 +303,7 @@ function viewZones() {
       <div class="card-head"><h2>농인선교부</h2>
         <span><button class="ghost small" data-act="editOrg">임원 수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
       <div class="kv"><span>농인선교부장</span><b>${esc(org.head || '-')}</b></div>
+      <div class="kv"><span>총무</span><b>${esc(org.staff || lead(vols, '총무') || '-')}</b></div>
       <div class="kv"><span>농인회장</span><b>${esc(org.deafHead || lead(list, '농인회장') || '-')}</b></div>
       <div class="table-wrap flat">
         <table class="roles zt">
@@ -325,6 +330,12 @@ function viewZones() {
         </div>
       </section>`;
     }).join('') || empty('교인을 등록하면 구역편성이 나옵니다')}
+    ${vols.length ? `<section class="card">
+      <div class="card-head"><h2>농선부 봉사자 (청인) <span class="muted small">${vols.length}명</span></h2></div>
+      <div class="vgrid">${vols.sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b)).map((m) => `
+        <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}</a>`).join('')}</div>
+      <p class="small muted">통역 ${vols.filter((m) => (m.position || '').includes('통역')).length}명</p>
+    </section>` : ''}
     <p class="muted small center">구역·회·직분(구역장, 조장)은 교인 정보에서 바꿉니다.</p>`;
 }
 
@@ -336,15 +347,18 @@ function viewMembers() {
     <div class="searchbar">
       <input type="search" id="memberSearch" placeholder="이름·구역·연락처 검색" value="${esc(ui.memberSearch)}" aria-label="교인 검색">
     </div>
+    <div class="filters" role="group" aria-label="구분 필터">
+      ${['전체', ...KINDS].map((k) => `<button class="fchip kind ${ui.memberKind === k ? 'on' : ''}" data-act="memberKind" data-v="${k}">${k === '봉사자' ? '봉사자(청인)' : k} ${k === '전체' ? list.length : list.filter((m) => (m.kind || '농인') === k).length}</button>`).join('')}
+    </div>
     <div class="filters" role="group" aria-label="상태 필터">
       ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
     </div>
     ${list.length ? `<ul class="list members">${list.map((m) => `
-      <li class="member-item" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
+      <li class="member-item" data-kind="${esc(m.kind || '농인')}" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
         <a href="#/member/${m.id}" class="row">
-          <div class="avatar">${esc((m.name || '?').slice(0, 1))}</div>
+          <div class="avatar ${isDeaf(m) ? '' : 'vol'}">${esc((m.name || '?').slice(0, 1))}</div>
           <div class="grow">
-            <div class="name">${esc(m.name)} ${m.status && m.status !== '출석' ? chip(m.status, 'st-' + m.status) : ''}</div>
+            <div class="name">${esc(m.name)} ${isDeaf(m) ? '' : chip('봉사자', 'vol')} ${m.status && m.status !== '출석' ? chip(m.status, 'st-' + m.status) : ''}</div>
             <div class="muted small">${esc([m.group, m.club, m.position].filter(Boolean).join(' · '))}</div>
           </div>
           <div class="comm">${(m.comm || []).slice(0, 2).map((c) => chip(c, 'tiny')).join('')}</div>
@@ -357,7 +371,8 @@ function applyMemberFilter() {
   const q = ui.memberSearch.trim().toLowerCase();
   let shown = 0;
   document.querySelectorAll('.member-item').forEach((li) => {
-    const ok = (!q || li.dataset.search.includes(q)) && (ui.memberStatus === '전체' || li.dataset.status === ui.memberStatus);
+    const ok = (!q || li.dataset.search.includes(q)) && (ui.memberStatus === '전체' || li.dataset.status === ui.memberStatus)
+      && (ui.memberKind === '전체' || li.dataset.kind === ui.memberKind);
     li.hidden = !ok;
     if (ok) shown++;
   });
@@ -367,6 +382,7 @@ function applyMemberFilter() {
 
 const MEMBER_FIELDS = () => [
   { name: 'name', label: '이름', required: true },
+  { name: 'kind', label: '구분', type: 'select', options: [{ value: '농인', label: '농인' }, { value: '봉사자', label: '봉사자 (청인)' }], default: '농인' },
   { name: 'status', label: '상태', type: 'select', options: MEMBER_STATUS, default: '출석' },
   { name: 'group', label: '구역', type: 'datalist', options: zoneNames(), placeholder: '예: 1구역' },
   { name: 'club', label: '회', type: 'select', options: ['', ...CLUBS] },
@@ -510,6 +526,12 @@ function loadAtt(date, service) {
   };
 }
 
+function attSplit() {
+  const ids = [...(ui.att?.present || [])].map(memberById).filter(Boolean);
+  const d = ids.filter(isDeaf).length;
+  return `(농인 ${d} · 봉사자 ${ids.length - d})`;
+}
+
 function viewAttendance() {
   if (!ui.att) loadAtt(lastSunday(), '주일예배');
   const a = ui.att;
@@ -526,7 +548,7 @@ function viewAttendance() {
         <input type="date" id="attDate" value="${A.date}" aria-label="날짜">
         <select id="attService" aria-label="예배">${SERVICES.map((s) => `<option ${s === A.service ? 'selected' : ''}>${s}</option>`).join('')}</select>
       </div>
-      <div class="att-count"><b id="attN">${A.present.size}</b>명 출석 / ${all.length}명
+      <div class="att-count"><b id="attN">${A.present.size}</b>명 출석 <span class="small muted" id="attSplit">${attSplit()}</span>
         ${A.id ? chip('저장된 기록', 'ok') : chip('새 기록', 'new')}</div>
       <div class="row gap small-btns">
         <button class="ghost small" data-act="attAll">모두 출석</button>
@@ -534,10 +556,12 @@ function viewAttendance() {
         <a class="ghost small btnlike" href="#/stats">📊 통계</a>
       </div>
     </section>
-    ${all.length ? `<div class="att-grid" role="group" aria-label="출석 체크">
-      ${all.map((m) => `<button class="att ${A.present.has(m.id) ? 'on' : ''}" data-act="attToggle" data-id="${m.id}" aria-pressed="${A.present.has(m.id)}">
-        <span class="nm">${esc(m.name)}</span>${m.group ? `<span class="gp">${esc(m.group)}</span>` : ''}</button>`).join('')}
-    </div>` : empty('교인 명단을 먼저 등록하세요')}
+    ${all.length ? [['농인', all.filter(isDeaf)], ['봉사자 (청인)', all.filter((m) => !isDeaf(m))]].filter(([, g]) => g.length).map(([label, g]) => `
+      <h3 class="att-group">${label} <span class="muted small">${g.length}명</span></h3>
+      <div class="att-grid" role="group" aria-label="${label} 출석 체크">
+      ${g.map((m) => `<button class="att ${A.present.has(m.id) ? 'on' : ''}" data-act="attToggle" data-id="${m.id}" aria-pressed="${A.present.has(m.id)}">
+        <span class="nm">${esc(m.name)}</span>${m.group || m.position ? `<span class="gp">${esc(m.group || m.position)}</span>` : ''}</button>`).join('')}
+      </div>`).join('') : empty('교인 명단을 먼저 등록하세요')}
     <section class="card">
       <div class="row gap">
         <label class="grow">방문자·새신자 수 <input type="number" min="0" id="attGuests" value="${A.guests}" inputmode="numeric"></label>
@@ -867,7 +891,8 @@ function sundayForm(date) {
     fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: names, placeholder: '이름 (여러 명은 쉼표로)' });
     fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
   });
-  if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: names });
+  const interpNames = [...new Set([...S.members.filter((m) => (m.position || '').includes('통역')).map((m) => m.name).sort(), ...names])];
+  if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: interpNames, placeholder: '통역 봉사자' });
   const extraOpts = [...new Set([...T.extraEvents, ...p.extras])];
   fields.push(
     { name: 'extras', label: '추가 순서', type: 'checks', options: extraOpts },
@@ -1324,7 +1349,12 @@ const ACTIONS = {
   editMember: (el) => memberForm(memberById(el.dataset.id)),
   memberStatus: (el) => {
     ui.memberStatus = el.dataset.v;
-    document.querySelectorAll('.fchip').forEach((b) => b.classList.toggle('on', b === el));
+    document.querySelectorAll('.fchip[data-act=memberStatus]').forEach((b) => b.classList.toggle('on', b === el));
+    applyMemberFilter();
+  },
+  memberKind: (el) => {
+    ui.memberKind = el.dataset.v;
+    document.querySelectorAll('.fchip[data-act=memberKind]').forEach((b) => b.classList.toggle('on', b === el));
     applyMemberFilter();
   },
 
@@ -1340,6 +1370,7 @@ const ACTIONS = {
     el.classList.toggle('on', A.present.has(id));
     el.setAttribute('aria-pressed', A.present.has(id));
     document.getElementById('attN').textContent = A.present.size;
+    document.getElementById('attSplit').textContent = attSplit();
   },
   attAll: () => {
     activeMembers().forEach((m) => ui.att.present.add(m.id));
@@ -1458,6 +1489,7 @@ const ACTIONS = {
       title: '농인선교부 임원',
       fields: [
         { name: 'head', label: '농인선교부장' },
+        { name: 'staff', label: '총무' },
         { name: 'deafHead', label: '농인회장' },
       ],
       values: o,

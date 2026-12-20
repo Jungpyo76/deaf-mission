@@ -321,3 +321,12 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .club-은장회 { background: #fbf0d9; color: #9a6a12; }
 .club-청년회 { background: #e2f3e8; color: #2e7d4f; }
 .zn { text-align: center; padding: 5px 2px; border-bottom: 1px solid var(--bd); color: var(--tx); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 봉사자 */
+.chip.vol { background: #fff3d6; color: #8a6100; font-size: .7rem; padding: 1px 7px; }
+.avatar.vol { background: #fff3d6; color: #8a6100; }
+.att-group { margin: 4px 4px 8px; font-size: .95rem; }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+.vcell { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border: 1px solid var(--bd); border-radius: 10px; color: var(--tx); }
+.vcell span { font-size: .75rem; color: var(--mu); }
+.vcell span.interp { color: #6b4fa0; font-weight: 700; }
