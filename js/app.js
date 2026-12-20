@@ -1,4 +1,6 @@
 import * as store from './store.js';
+import { PRESET_2027 } from './presets/2027.js';
+const PRESETS = [PRESET_2027];
 import {
   esc, today, fmt, fmtLong, parse, addDays, lastSunday, nextSunday, byDate, byName,
   sundaysOfMonth, onDay, pad, weekday,
@@ -8,7 +10,7 @@ import {
 const MEMBER_STATUS = ['출석', '새가족', '장기결석', '이사·전출', '기타'];
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
-const EVENT_CATS = ['예배', '행사', '교육', '회의', '공지', '기타'];
+const EVENT_CATS = ['농인선교부', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 const SERVICES = ['주일예배', '오후예배', '수요예배', '금요기도회', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
 const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'config'];
@@ -20,7 +22,7 @@ const ui = {
   memberSearch: '',
   memberStatus: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
-  sched: { view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
+  sched: { hidden: new Set(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일예배' },
 };
@@ -546,8 +548,8 @@ function viewStats() {
 function eventLi(e) {
   const range = e.endDate && e.endDate > e.date ? `${fmt(e.date)}~${fmt(e.endDate)}` : fmt(e.date);
   return `<li class="row tap" data-act="editEvent" data-id="${e.id}">
-    <div class="date-badge cat-${esc(e.category || '기타')}">${range}</div>
-    <div class="grow"><div><b>${esc(e.title)}</b> ${chip(e.category || '기타', 'tiny cat-' + (e.category || '기타'))}</div>
+    <div class="date-badge cat-${catKey(e.category)}">${range}</div>
+    <div class="grow"><div><b>${esc(e.title)}</b> ${chip(e.category || '기타', 'tiny cat-' + catKey(e.category))}</div>
     <div class="muted small">${esc([e.time, e.place].filter(Boolean).join(' · '))}</div></div></li>`;
 }
 
@@ -572,6 +574,16 @@ function eventForm(e, preset = {}) {
   });
 }
 
+const catKey = (c) => (c || '기타').replace(/[^가-힣a-z0-9]/gi, '');
+const schedEvents = () => S.events.filter((e) => !ui.sched.hidden.has(e.category || '기타'));
+
+function catFilter() {
+  const cats = EVENT_CATS.filter((c) => S.events.some((e) => (e.category || '기타') === c));
+  if (cats.length < 2) return '';
+  return `<div class="filters" role="group" aria-label="분류 보기">${cats.map((c) =>
+    `<button class="fchip cat-${catKey(c)} ${ui.sched.hidden.has(c) ? 'off' : 'on'}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${!ui.sched.hidden.has(c)}">${esc(c)}</button>`).join('')}</div>`;
+}
+
 function viewSchedule() {
   const s = ui.sched;
   return `
@@ -579,6 +591,7 @@ function viewSchedule() {
       <button class="${s.view === 'month' ? 'on' : ''}" data-act="schedView" data-v="month">월별</button>
       <button class="${s.view === 'year' ? 'on' : ''}" data-act="schedView" data-v="year">연간</button>
     </div>
+    ${catFilter()}
     ${s.view === 'month' ? monthView() : yearView()}
     ${fab('addEvent', '일정 추가')}`;
 }
@@ -593,19 +606,19 @@ function monthView() {
   for (let i = 0; i < lead; i++) cells.push('<div class="cell blank"></div>');
   for (let d = 1; d <= days; d++) {
     const day = `${y}-${pad(m)}-${pad(d)}`;
-    const evs = S.events.filter((e) => onDay(e, day)).sort(byDate);
+    const evs = schedEvents().filter((e) => onDay(e, day)).sort(byDate);
     const hasRole = S.roles.some((r) => r.date === day);
     const dow = (lead + d - 1) % 7;
     cells.push(`<button class="cell ${day === t ? 'today' : ''} ${day === sel ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" data-act="pickDay" data-date="${day}">
       <span class="dn">${d}</span>
-      ${evs.slice(0, 2).map((e) => `<span class="ev cat-${esc(e.category || '기타')}">${esc(e.title)}</span>`).join('')}
+      ${evs.slice(0, 2).map((e) => `<span class="ev cat-${catKey(e.category)}">${esc(e.title)}</span>`).join('')}
       ${evs.length > 2 ? `<span class="evmore">+${evs.length - 2}</span>` : ''}
       ${hasRole ? '<span class="rdot" title="역할 배정"></span>' : ''}
     </button>`);
   }
-  const selEvents = S.events.filter((e) => onDay(e, sel)).sort(byDate);
+  const selEvents = schedEvents().filter((e) => onDay(e, sel)).sort(byDate);
   const selRoles = S.roles.filter((r) => r.date === sel);
-  const inMonth = S.events.filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`).sort(byDate);
+  const inMonth = schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`).sort(byDate);
   return `
     <div class="monthnav">
       <button class="icon" data-act="schedMonth" data-d="-1" aria-label="이전 달">◀</button>
@@ -634,12 +647,12 @@ function yearView() {
   const months = [];
   for (let m = 1; m <= 12; m++) {
     const key = `${y}-${pad(m)}`;
-    const evs = S.events.filter((e) => e.category !== '공지' && (e.date || '').slice(0, 7) === key).sort(byDate);
+    const evs = schedEvents().filter((e) => e.category !== '공지' && (e.date || '').slice(0, 7) === key).sort(byDate);
     months.push(`<section class="card ym">
       <h3 data-act="gotoMonth" data-m="${m}" class="tap">${m}월</h3>
       ${evs.length ? `<ul class="ylist">${evs.map((e) => `<li data-act="editEvent" data-id="${e.id}" class="tap">
         <span class="yd">${e.endDate && e.endDate > e.date ? `${parse(e.date).getDate()}~${fmt(e.endDate)}` : `${parse(e.date).getDate()}일(${weekday(e.date)})`}</span>
-        <span>${esc(e.title)}</span></li>`).join('')}</ul>` : '<p class="muted small">-</p>'}
+        <span class="cat-${catKey(e.category)} ytitle">${esc(e.title)}</span></li>`).join('')}</ul>` : '<p class="muted small">-</p>'}
     </section>`);
   }
   return `
@@ -1156,6 +1169,16 @@ function viewSettings() {
     </section>
 
     <section class="card">
+      <h2>연간 일정 불러오기</h2>
+      ${PRESETS.map((pr) => {
+        const n = S.events.filter((e) => e.preset === pr.id).length;
+        return `<p class="small">${esc(pr.title)} · ${pr.events.length}개<br><span class="muted">${n ? `${n}개 들어 있음` : '아직 넣지 않음'}</span></p>
+          <div class="row gap wrap"><button class="ghost" data-act="importPreset" data-id="${pr.id}">📅 불러오기</button>
+          ${n ? `<button class="ghost small" data-act="removePreset" data-id="${pr.id}">불러온 일정 지우기</button>` : ''}</div>`;
+      }).join('')}
+    </section>
+
+    <section class="card">
       <h2>백업</h2>
       <p class="muted small">모든 데이터를 파일(JSON)로 내보내거나, 내보낸 파일을 다시 가져올 수 있습니다.</p>
       <div class="row gap wrap">
@@ -1300,6 +1323,28 @@ const ACTIONS = {
   },
 
   addEvent: () => eventForm(),
+  toggleCat: (el) => {
+    const h = ui.sched.hidden;
+    const c = el.dataset.v;
+    if (h.has(c)) h.delete(c); else h.add(c);
+    render();
+  },
+  importPreset: async (el) => {
+    const pr = PRESETS.find((x) => x.id === el.dataset.id);
+    const have = new Set(S.events.map((e) => e.id));
+    const fresh = pr.events.filter((e) => !have.has(e.id));
+    if (!fresh.length) return toast('이미 모두 들어 있습니다');
+    if (!confirm(`${pr.title}\n${fresh.length}개 일정을 넣을까요? (이미 있는 ${pr.events.length - fresh.length}개는 건너뜁니다)`)) return;
+    for (const e of fresh) await store.set('events', e.id, e);
+    toast(`${fresh.length}개 일정을 넣었습니다`);
+  },
+  removePreset: async (el) => {
+    const pr = PRESETS.find((x) => x.id === el.dataset.id);
+    const mine = S.events.filter((e) => e.preset === pr.id);
+    if (!mine.length || !confirm(`불러온 ${pr.id}년 일정 ${mine.length}개를 모두 지울까요? (직접 추가한 일정은 그대로)`)) return;
+    for (const e of mine) await store.remove('events', e.id);
+    toast('지웠습니다');
+  },
   addNotice: () => eventForm(null, { category: '공지', date: today() }),
   editEvent: (el) => eventForm(S.events.find((e) => e.id === el.dataset.id)),
   schedView: (el) => { ui.sched.view = el.dataset.v; render(); },

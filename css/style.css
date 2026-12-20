@@ -294,3 +294,18 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .miss { color: var(--bad); font-weight: 600; }
 .tline { display: block; color: var(--tx); border-top: 1px dashed var(--bd); margin-top: 10px; padding-top: 8px; }
 .chg { color: var(--bad); font-weight: 700; }
+
+/* 일정 분류 색 */
+.cat-농인선교부 { --cc: #7b3fa0; --cb: #f1e6f8; }
+.cat-교회 { --cc: #1f5f8b; --cb: #e3eef7; }
+.cat-총회집회 { --cc: #9a6a12; --cb: #fbf0d9; }
+.cat-소집회 { --cc: #2e7d4f; --cb: #e2f3e8; }
+.cat-전국 { --cc: #5b6572; --cb: #eceff2; }
+.cat-전국농선부 { --cc: #b03a6b; --cb: #fbe5ee; }
+.ev[class*="cat-"], .chip[class*="cat-"] { background: var(--cb, var(--c2)); color: var(--cc, var(--c)); }
+.date-badge[class*="cat-"] { color: var(--cc, var(--c)); }
+.fchip[class*="cat-"].on { background: var(--cc, var(--c)); border-color: var(--cc, var(--c)); color: #fff; }
+.fchip.off { opacity: .55; text-decoration: line-through; }
+.ytitle { color: var(--cc, var(--tx)); }
+.ytitle.cat-농인선교부 { font-weight: 700; }
+@media print { .filters { display: none; } }
