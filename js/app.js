@@ -43,7 +43,7 @@ const $modal = document.getElementById('modal');
 const $title = document.getElementById('title');
 
 const memberById = (id) => S.members.find((m) => m.id === id);
-const memberName = (id) => memberById(id)?.name || '(삭제된 교인)';
+const memberName = (id) => memberById(id)?.name || '(삭제된 성도)';
 const roleTypes = () => {
   const c = S.config.find((x) => x.key === 'roleTypes');
   return c?.value?.length ? c.value : DEFAULT_ROLES;
@@ -106,8 +106,8 @@ function scheduleRender() {
 /* ================= 라우터 ================= */
 const VIEWS = {
   home: ['홈', viewHome],
-  members: ['교인', viewMembers],
-  member: ['교인 정보', viewMember],
+  members: ['성도', viewMembers],
+  member: ['성도 정보', viewMember],
   zones: ['구역편성', viewZones],
   visits: ['심방·상담', viewVisits],
   attendance: ['출석', viewAttendance],
@@ -184,6 +184,16 @@ function fieldHtml(f, v) {
       return `<div class="field">${lab}<input id="${id}" name="${f.name}" list="${lid}" value="${esc(val)}" ${req} autocomplete="off" placeholder="${esc(f.placeholder || '')}"><datalist id="${lid}">${f.options
         .map((o) => `<option value="${esc(o)}">`).join('')}</datalist></div>`;
     }
+    case 'photo':
+      return `<div class="field full photo-field"><span class="lab">${esc(f.label)}</span>
+        <div class="photo-edit">
+          <div class="photo-prev">${val ? `<img src="${esc(val)}" alt="">` : '<span>사진 없음</span>'}</div>
+          <div class="photo-btns">
+            <label class="ghost small btnlike">📷 사진 고르기·찍기<input type="file" accept="image/*" data-photo hidden></label>
+            <button type="button" class="ghost small" data-photo-del ${val ? '' : 'hidden'}>사진 지우기</button>
+          </div>
+        </div>
+        <input type="hidden" name="${f.name}" value="${esc(val)}"></div>`;
     default:
       return `<div class="field">${lab}<input id="${id}" type="${f.type || 'text'}" name="${f.name}" value="${esc(val)}" ${req} placeholder="${esc(f.placeholder || '')}" ${f.type === 'tel' ? 'inputmode="tel"' : ''}></div>`;
   }
@@ -231,7 +241,8 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
       try { await onDelete(); closeModal(); toast('삭제했습니다'); } catch (err) { toast('삭제 실패: ' + err.message); }
     });
   }
-  const first = form.querySelector('input,select,textarea');
+  form.querySelectorAll('.photo-field').forEach(bindPhotoField);
+  const first = form.querySelector('input:not([type=file]):not([type=hidden]),select,textarea');
   if (first && !('ontouchstart' in window)) first.focus();
 }
 /** 확인 창 (브라우저 confirm 대신: 앱 안에서도 동작) */
@@ -251,6 +262,43 @@ function ask(msg, okLabel = '확인') {
     document.body.appendChild(box);
     box.querySelector('[data-yes]').focus();
   });
+}
+
+/** 성도 사진: 이름 첫 글자 대신 사진 */
+function avatar(m, size = '') {
+  const cls = `avatar ${size} ${isDeaf(m) ? '' : 'vol'}`;
+  return m.photo ? `<div class="${cls} has-photo"><img src="${esc(m.photo)}" alt="${esc(m.name)} 사진" loading="lazy"></div>`
+    : `<div class="${cls}">${esc((m.name || '?').slice(0, 1))}</div>`;
+}
+/** 사진을 정사각형 320px JPEG로 줄여서 저장 (약 20~40KB) */
+function shrinkPhoto(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement('canvas');
+      c.width = c.height = Math.min(size, s);
+      c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('사진을 읽을 수 없습니다')); };
+    img.src = url;
+  });
+}
+function bindPhotoField(box) {
+  const hidden = box.querySelector('input[type=hidden]');
+  const prev = box.querySelector('.photo-prev');
+  const del = box.querySelector('[data-photo-del]');
+  const show = (v) => { hidden.value = v; prev.innerHTML = v ? `<img src="${v}" alt="">` : '<span>사진 없음</span>'; del.hidden = !v; };
+  box.querySelector('[data-photo]').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try { show(await shrinkPhoto(f)); } catch (err) { toast(err.message); }
+    e.target.value = '';
+  });
+  del.addEventListener('click', () => show(''));
 }
 
 function closeModal() {
@@ -294,7 +342,7 @@ function viewHome() {
 
     <section class="card">
       <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/attendance" class="more">출석 체크</a></div>
-      ${lastAtt ? `<p><b>${fmt(lastAtt.date)} ${esc(lastAtt.service)}</b> · 교인 ${(lastAtt.present || []).length}명${lastAtt.guests ? ` + 방문 ${lastAtt.guests}명` : ''}</p>` : empty('출석 기록이 없습니다')}
+      ${lastAtt ? `<p><b>${fmt(lastAtt.date)} ${esc(lastAtt.service)}</b> · 성도 ${(lastAtt.present || []).length}명${lastAtt.guests ? ` + 방문 ${lastAtt.guests}명` : ''}</p>` : empty('출석 기록이 없습니다')}
     </section>
 
     <section class="card">
@@ -303,14 +351,14 @@ function viewHome() {
     </section>
 
     <div class="quick">
-      <a href="#/members" class="qbtn">👥<span>교인 ${S.members.length}명</span></a>
+      <a href="#/members" class="qbtn">👥<span>성도 ${S.members.length}명</span></a>
       <a href="#/attendance" class="qbtn">✅<span>출석 체크</span></a>
       <a href="#/visits" class="qbtn">🏠<span>심방 기록</span></a>
       <a href="#/settings" class="qbtn">⚙️<span>설정</span></a>
     </div>`;
 }
 
-/* ================= 교인 ================= */
+/* ================= 성도 ================= */
 function memberSubTabs(on) {
   return `<div class="seg">
     <a href="#/members" class="${on === 'members' ? 'on' : ''}">명단</a>
@@ -365,14 +413,14 @@ function viewZones() {
           }).join('')}
         </div>
       </section>`;
-    }).join('') || empty('교인을 등록하면 구역편성이 나옵니다')}
+    }).join('') || empty('성도를 등록하면 구역편성이 나옵니다')}
     ${vols.length ? `<section class="card wide">
       <div class="card-head"><h2>농선부 봉사자 (청인) <span class="muted small">${vols.length}명</span></h2></div>
       <div class="vgrid">${vols.sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b)).map((m) => `
         <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}</a>`).join('')}</div>
       <p class="small muted">통역 ${vols.filter((m) => (m.position || '').includes('통역')).length}명</p>
     </section>` : ''}
-    <p class="muted small center">구역·회·직분(구역장, 조장)은 교인 정보에서 바꿉니다.</p>`;
+    <p class="muted small center">구역·회·직분(구역장, 조장)은 성도 정보에서 바꿉니다.</p>`;
 }
 
 function viewMembers() {
@@ -381,7 +429,7 @@ function viewMembers() {
   return `
     ${memberSubTabs('members')}
     <div class="searchbar">
-      <input type="search" id="memberSearch" placeholder="이름·구역·연락처 검색" value="${esc(ui.memberSearch)}" aria-label="교인 검색">
+      <input type="search" id="memberSearch" placeholder="이름·구역·연락처 검색" value="${esc(ui.memberSearch)}" aria-label="성도 검색">
     </div>
     <div class="filters" role="group" aria-label="구분 필터">
       ${['전체', ...KINDS].map((k) => `<button class="fchip kind ${ui.memberKind === k ? 'on' : ''}" data-act="memberKind" data-v="${k}">${k === '봉사자' ? '봉사자(청인)' : k} ${k === '전체' ? list.length : list.filter((m) => (m.kind || '농인') === k).length}</button>`).join('')}
@@ -392,15 +440,15 @@ function viewMembers() {
     ${list.length ? `<ul class="list members">${list.map((m) => `
       <li class="member-item" data-kind="${esc(m.kind || '농인')}" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
         <a href="#/member/${m.id}" class="row">
-          <div class="avatar ${isDeaf(m) ? '' : 'vol'}">${esc((m.name || '?').slice(0, 1))}</div>
+          ${avatar(m)}
           <div class="grow">
             <div class="name">${esc(m.name)} ${isDeaf(m) ? '' : chip('봉사자', 'vol')} ${m.status && m.status !== '출석' ? chip(m.status, 'st-' + m.status) : ''}</div>
             <div class="muted small">${esc([m.group, m.club, m.position].filter(Boolean).join(' · '))}</div>
           </div>
           <div class="comm">${(m.comm || []).slice(0, 2).map((c) => chip(c, 'tiny')).join('')}</div>
         </a>
-      </li>`).join('')}</ul><p class="empty" id="noMatch" hidden>검색 결과가 없습니다</p>` : empty('아직 등록된 교인이 없습니다. ＋ 버튼으로 추가하세요.')}
-    ${fab('addMember', '교인 추가')}`;
+      </li>`).join('')}</ul><p class="empty" id="noMatch" hidden>검색 결과가 없습니다</p>` : empty('아직 등록된 성도가 없습니다. ＋ 버튼으로 추가하세요.')}
+    ${fab('addMember', '성도 추가')}`;
 }
 
 function applyMemberFilter() {
@@ -417,6 +465,7 @@ function applyMemberFilter() {
 }
 
 const MEMBER_FIELDS = () => [
+  { name: 'photo', label: '사진', type: 'photo' },
   { name: 'name', label: '이름', required: true },
   { name: 'kind', label: '구분', type: 'select', options: [{ value: '농인', label: '농인' }, { value: '봉사자', label: '봉사자 (청인)' }], default: '농인' },
   { name: 'status', label: '상태', type: 'select', options: MEMBER_STATUS, default: '출석' },
@@ -438,7 +487,7 @@ const MEMBER_FIELDS = () => [
 
 function memberForm(m) {
   openForm({
-    title: m ? '교인 정보 수정' : '교인 추가',
+    title: m ? '성도 정보 수정' : '성도 추가',
     fields: MEMBER_FIELDS(),
     values: m || { registered: today() },
     onSubmit: async (d) => {
@@ -461,7 +510,7 @@ function attendanceRate(memberId, weeks = 12, service = '주일예배') {
 
 function viewMember(id) {
   const m = memberById(id);
-  if (!m) return empty('교인을 찾을 수 없습니다') + '<p class="center"><a href="#/members">← 명단으로</a></p>';
+  if (!m) return empty('성도를 찾을 수 없습니다') + '<p class="center"><a href="#/members">← 명단으로</a></p>';
   const visits = S.visits.filter((v) => v.memberId === id).sort(byDate).reverse();
   const r = attendanceRate(id);
   const tel = (m.phone || '').replace(/[^0-9+]/g, '');
@@ -472,7 +521,7 @@ function viewMember(id) {
     <a href="#/members" class="back">← 명단</a>
     <section class="card profile">
       <div class="row">
-        <div class="avatar lg">${esc((m.name || '?').slice(0, 1))}</div>
+        ${m.photo ? `<button type="button" class="photo-btn" data-act="viewPhoto" data-id="${id}" aria-label="사진 크게 보기">${avatar(m, 'lg')}</button>` : avatar(m, 'lg')}
         <div class="grow">
           <h2>${esc(m.name)} ${m.status ? chip(m.status, 'st-' + m.status) : ''}</h2>
           <div class="muted">${esc([m.group, m.club, m.team, m.gender].filter(Boolean).join(' · '))}</div>
@@ -531,11 +580,11 @@ function viewVisits() {
 }
 
 function visitForm(v, memberId) {
-  if (!S.members.length) return toast('먼저 교인을 등록하세요');
+  if (!S.members.length) return toast('먼저 성도를 등록하세요');
   openForm({
     title: v ? '심방·상담 수정' : '심방·상담 기록',
     fields: [
-      { name: 'memberId', label: '교인', type: 'select', required: true, options: [{ value: '', label: '선택하세요' }, ...[...S.members].sort(byName).map((m) => ({ value: m.id, label: m.name }))] },
+      { name: 'memberId', label: '성도', type: 'select', required: true, options: [{ value: '', label: '선택하세요' }, ...[...S.members].sort(byName).map((m) => ({ value: m.id, label: m.name }))] },
       { name: 'date', label: '날짜', type: 'date', required: true },
       { name: 'kind', label: '종류', type: 'select', options: VISIT_KINDS },
       { name: 'visitor', label: '방문·상담자', placeholder: '예: 김전도사, 이집사' },
@@ -597,7 +646,7 @@ function viewAttendance() {
       <div class="att-grid" role="group" aria-label="${label} 출석 체크">
       ${g.map((m) => `<button class="att ${A.present.has(m.id) ? 'on' : ''}" data-act="attToggle" data-id="${m.id}" aria-pressed="${A.present.has(m.id)}">
         <span class="nm">${esc(m.name)}</span>${m.group || m.position ? `<span class="gp">${esc(m.group || m.position)}</span>` : ''}</button>`).join('')}
-      </div>`).join('') : empty('교인 명단을 먼저 등록하세요')}
+      </div>`).join('') : empty('성도 명단을 먼저 등록하세요')}
     <section class="card">
       <div class="row gap">
         <label class="grow">방문자·새신자 수 <input type="number" min="0" id="attGuests" value="${A.guests}" inputmode="numeric"></label>
@@ -648,10 +697,10 @@ function viewStats() {
         return `<div class="bar-row"><span class="bl">${fmt(r.date)}</span>
           <div class="bar"><i style="width:${(p / max) * 100}%"></i><i class="g" style="width:${(g / max) * 100}%"></i></div>
           <span class="bv">${p}${g ? `+${g}` : ''}</span></div>`;
-      }).join('')}</div><p class="muted small">진한 색: 교인 · 연한 색: 방문자</p>` : empty('이 기간에 기록이 없습니다')}
+      }).join('')}</div><p class="muted small">진한 색: 성도 · 연한 색: 방문자</p>` : empty('이 기간에 기록이 없습니다')}
     </section>
     <section class="card">
-      <h2>교인별 출석률 <span class="muted small">(낮은 순)</span></h2>
+      <h2>성도별 출석률 <span class="muted small">(낮은 순)</span></h2>
       ${recs.length ? `<ul class="list">${rows.map(({ m, n, pct }) => `
         <li class="row"><a href="#/member/${m.id}" class="grow">${esc(m.name)}</a>
           <div class="mini"><i style="width:${pct}%" class="${pct < 50 ? 'low' : ''}"></i></div>
@@ -1402,7 +1451,7 @@ function viewTransport() {
     </section>
     <section class="card">
       <div class="small">지점·시간·기본 운전자는 <a href="#/settings">설정 → 차량 지점</a>에서 바꿉니다.
-      교인별 타는 곳·내리는 곳은 교인 정보에서 정합니다.${noPoint ? ` <span class="muted">(지점 미지정 교인 ${noPoint}명)</span>` : ''}</div>
+      성도별 타는 곳·내리는 곳은 성도 정보에서 정합니다.${noPoint ? ` <span class="muted">(지점 미지정 성도 ${noPoint}명)</span>` : ''}</div>
     </section>`;
 }
 
@@ -1671,6 +1720,15 @@ const ACTIONS = {
 
   addMember: () => memberForm(),
   editMember: (el) => memberForm(memberById(el.dataset.id)),
+  viewPhoto: (el) => {
+    const m = memberById(el.dataset.id);
+    if (!m?.photo) return;
+    $modal.innerHTML = `<div class="sheet photo-view" role="dialog" aria-modal="true" aria-label="${esc(m.name)} 사진">
+      <header><h2>${esc(m.name)}</h2><button type="button" class="icon" data-close aria-label="닫기">✕</button></header>
+      <img src="${esc(m.photo)}" alt="${esc(m.name)} 사진"></div>`;
+    $modal.hidden = false;
+    document.body.classList.add('modal-open');
+  },
   memberStatus: (el) => {
     ui.memberStatus = el.dataset.v;
     document.querySelectorAll('.fchip[data-act=memberStatus]').forEach((b) => b.classList.toggle('on', b === el));
