@@ -26,10 +26,17 @@ const ui = {
   memberStatus: '전체',
   memberKind: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
-  sched: { hidden: new Set(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
+  sched: { only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일예배' },
 };
+
+function loadCats() {
+  try { return new Set(JSON.parse(localStorage.getItem('dm_ui_cats') || '[]')); } catch { return new Set(); }
+}
+function saveCats() {
+  try { localStorage.setItem('dm_ui_cats', JSON.stringify([...ui.sched.only])); } catch { /* 저장 못 해도 동작 */ }
+}
 
 const $main = document.getElementById('main');
 const $modal = document.getElementById('modal');
@@ -679,13 +686,18 @@ function eventForm(e, preset = {}) {
 }
 
 const catKey = (c) => (c || '기타').replace(/[^가-힣a-z0-9]/gi, '');
-const schedEvents = () => S.events.filter((e) => !ui.sched.hidden.has(e.category || '기타'));
+const schedEvents = () => (ui.sched.only.size ? S.events.filter((e) => ui.sched.only.has(e.category || '기타')) : S.events);
 
 function catFilter() {
   const cats = EVENT_CATS.filter((c) => S.events.some((e) => (e.category || '기타') === c));
   if (cats.length < 2) return '';
-  return `<div class="filters" role="group" aria-label="분류 보기">${cats.map((c) =>
-    `<button class="fchip cat-${catKey(c)} ${ui.sched.hidden.has(c) ? 'off' : 'on'}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${!ui.sched.hidden.has(c)}">${esc(c)}</button>`).join('')}</div>`;
+  const only = ui.sched.only;
+  const n = (c) => S.events.filter((e) => (e.category || '기타') === c).length;
+  return `<div class="filters catf" role="group" aria-label="분류 골라 보기">
+    <button class="fchip ${only.size ? '' : 'on'}" data-act="catAll" aria-pressed="${!only.size}">전체</button>
+    ${cats.map((c) => `<button class="fchip pick cat-${catKey(c)} ${only.has(c) ? 'on' : ''}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${only.has(c)}"><i class="dot"></i>${esc(c)} <span class="cnt">${n(c)}</span></button>`).join('')}
+  </div>
+  ${only.size ? `<p class="small muted catnote">${[...only].map(esc).join(', ')} 일정만 보는 중 · <a href="#" data-act="catAll">전체 보기</a></p>` : ''}`;
 }
 
 function viewSchedule() {
@@ -1437,9 +1449,15 @@ const ACTIONS = {
 
   addEvent: () => eventForm(),
   toggleCat: (el) => {
-    const h = ui.sched.hidden;
+    const o = ui.sched.only;
     const c = el.dataset.v;
-    if (h.has(c)) h.delete(c); else h.add(c);
+    if (o.has(c)) o.delete(c); else o.add(c);
+    saveCats();
+    render();
+  },
+  catAll: () => {
+    ui.sched.only.clear();
+    saveCats();
     render();
   },
   importPreset: async (el) => {

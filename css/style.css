@@ -304,8 +304,13 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .cat-전국농선부 { --cc: #b03a6b; --cb: #fbe5ee; }
 .ev[class*="cat-"], .chip[class*="cat-"] { background: var(--cb, var(--c2)); color: var(--cc, var(--c)); }
 .date-badge[class*="cat-"] { color: var(--cc, var(--c)); }
-.fchip[class*="cat-"].on { background: var(--cc, var(--c)); border-color: var(--cc, var(--c)); color: #fff; }
-.fchip.off { opacity: .55; text-decoration: line-through; }
+.fchip { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
+.fchip .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cc, var(--c)); flex: none; }
+.fchip .cnt { font-size: .75rem; opacity: .7; }
+.fchip.pick.on { background: var(--cc, var(--c)); border-color: var(--cc, var(--c)); color: #fff; }
+.fchip.pick.on .dot { background: #fff; }
+.catnote { margin: -4px 4px 8px; }
+@media (min-width: 900px) { .catf { flex-wrap: wrap; overflow: visible; } }
 .ytitle { color: var(--cc, var(--tx)); }
 .ytitle.cat-농인선교부 { font-weight: 700; }
 @media print { .filters { display: none; } }
