@@ -50,6 +50,12 @@ if (!keyOk(RAW_KEY)) SA.private_key = fixPem(RAW_KEY);
 if (!keyOk(SA.private_key)) {
   const b = (fixPem(RAW_KEY).match(/-----\n([\s\S]*?)\n-----END/) || [, ''])[1].replace(/\s/g, '');
   const der = Buffer.from(b, 'base64');
+  const rawBody = (RAW_KEY.match(/-----BEGIN [A-Z ]+-----([\s\S]*?)-----END/) || [, ''])[1];
+  const odd = [...new Set(rawBody.replace(/[A-Za-z0-9+/=\s]/g, ''))].map((c) => `U+${c.codePointAt(0).toString(16)}`).join(' ') || '없음';
+  const lens = rawBody.split(/\r?\n/).map((l) => l.length).filter(Boolean);
+  let derErr = '';
+  try { crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' }); derErr = 'DER로는 열림'; } catch (e) { derErr = e.code || e.message; }
+  console.log(`점검2: 이상한 글자 ${odd}, 줄 길이 ${[...new Set(lens)].join('/')}, 앞부분 ${der.subarray(0, 26).toString('hex')}, DER 열기 ${derErr}`);
   console.log(`점검: 처음 JSON 읽기 ${PARSED_DIRECT ? '성공' : '고쳐서 읽음'}, 원래 키 줄 수 ${RAW_KEY.split('\n').length}, 역슬래시 ${(RAW_KEY.match(/\\/g) || []).length}개, 본문%4=${b.length % 4}, DER ${der.length}바이트, 머리 ${der.subarray(0, 2).toString('hex')}, 선언 길이 ${der.length > 4 ? der.readUInt16BE(2) + 4 : '-'}`);
   // 키 내용은 보이지 않게, 모양만 알려 줌
   const k = String(SA.private_key);
