@@ -1131,16 +1131,20 @@ const DEFAULT_TPL = {
   worshipTime: '11:00', worshipTitle: '주일 말씀',
   worshipOrder: ['찬송', '암송', '설교', '광고'],
   fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
-  fellowshipTypes: ['전체교제', '회별교제 후 팀별교제', '팀별교제', '구역교제', '초청교제', '자유교제'],
-  rules: { 1: '전체교제', 2: '회별교제 후 팀별교제', 3: ALT, 4: '팀별교제', 5: '자유교제' },
+  fellowshipTypes: ['전체교제', '회별교제', '팀별교제', '구역교제', '초청교제', '자유교제'],
+  rules: { 1: '전체교제', 2: '회별교제', 3: ALT, 4: '팀별교제', 5: '자유교제' },
   zoneOdd: false, // false: 짝수달 구역교제·홀수달 초청교제
   extraEvents: ['생월축하', '성경읽기 시상', '환영회', '환송회'],
   birthdayWeek: '1', // '' | '1'~'4' | 'last'
 };
+/** 예전 교제 이름 → 새 이름 */
+const newFel = (f) => (f === '회별교제 후 팀별교제' ? '회별교제' : f);
 const tpl = () => {
   const v = S.config.find((x) => x.key === 'sundayTemplate')?.value || {};
   const t = { ...DEFAULT_TPL, ...v, rules: { ...DEFAULT_TPL.rules, ...(v.rules || {}) } };
   if (t.worshipTitle === '말씀 예배') t.worshipTitle = '주일 말씀'; // 예전 이름 → 새 이름
+  t.fellowshipTypes = [...new Set((t.fellowshipTypes || []).map(newFel))];
+  t.rules = Object.fromEntries(Object.entries(t.rules).map(([k, r]) => [k, newFel(r)]));
   return t;
 };
 const weekOfMonth = (date) => Math.ceil(parse(date).getDate() / 7);
@@ -1171,7 +1175,7 @@ function sundayPlan(date) {
     details: doc?.details || {},
     extras: doc?.extras ?? defaultExtras(date),
     extraNote: doc?.extraNote || '',
-    fellowship: doc?.fellowship ?? defaultFellowship(date),
+    fellowship: doc?.fellowship != null ? newFel(doc.fellowship) : defaultFellowship(date),
     fellowshipNote: doc?.fellowshipNote || '',
     meetNote: doc?.meetNote || '',
     note: doc?.note || (auto ? REVIVAL_SUN : ''),

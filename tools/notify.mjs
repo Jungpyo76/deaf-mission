@@ -145,10 +145,12 @@ const REG = '농인선교부 정기';
 const T = {
   meetTime: '10:00', meetTitle: '봉사자 모임', worshipTime: '11:00', worshipTitle: '주일 말씀',
   fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
-  rules: { 1: '전체교제', 2: '회별교제 후 팀별교제', 3: '구역·초청 격월', 4: '팀별교제', 5: '자유교제' }, zoneOdd: false,
+  rules: { 1: '전체교제', 2: '회별교제', 3: '구역·초청 격월', 4: '팀별교제', 5: '자유교제' }, zoneOdd: false,
   ...(cfg('sundayTemplate') || {}),
 };
 if (T.worshipTitle === '말씀 예배') T.worshipTitle = '주일 말씀';
+const newFel = (f) => (f === '회별교제 후 팀별교제' ? '회별교제' : f);
+T.rules = Object.fromEntries(Object.entries(T.rules || {}).map(([k, r]) => [k, newFel(r)]));
 const WEEKLY = cfg('weekly') || [{ dow: 3, time: '19:00', title: '수요말씀' }, { dow: 4, time: '19:30', title: '봉사자 교제' }];
 const revivalOn = (day) => events.some((e) => /대전도집회/.test(e.title || '') && onDay(e, day));
 
@@ -166,7 +168,7 @@ function regularOn(day) {
     const auto = rev && !doc?.planned;
     if (auto) return [{ time: '11:00', title: '대전도집회 주일 집회 (11:00~12:30)', category: REG }];
     if (doc?.off) return [{ title: `주일 특별 일정${doc.note ? ` · ${doc.note}` : ''}`, category: REG }];
-    const f = doc?.fellowship ?? fellowship(day);
+    const f = doc?.fellowship != null ? newFel(doc.fellowship) : fellowship(day);
     return [
       { time: T.meetTime, title: T.meetTitle, category: REG },
       { time: T.worshipTime, title: T.worshipTitle, category: REG },
