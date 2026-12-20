@@ -742,7 +742,8 @@ function sundayCard(date, compact = false) {
     if (!pts.length) return '';
     return `<div class="small">${TKIND[kind][2]} ${pts.map((pt) => {
       const d = driverFor(date, kind, pt).name;
-      return `${esc(pt.name)} ${d ? `<b>${esc(d)}</b>` : '<span class="miss">미정</span>'}`;
+      const tm = timeFor(date, kind, pt);
+      return `${esc(pt.name)}${tm.time ? ` <span class="${tm.changed ? 'chg' : 'muted'}">${esc(tm.time)}</span>` : ''} ${d ? `<b>${esc(d)}</b>` : '<span class="miss">미정</span>'}`;
     }).join(' · ')}</div>`;
   }).join('') : '';
   return `<section class="card sunday ${date === nextSunday() ? 'cur' : ''} ${compact ? 'tap' : ''}" ${compact ? `data-act="editSunday" data-date="${date}"` : ''}>${head}${body}
@@ -843,7 +844,7 @@ function sundayForm(date) {
     },
     onDelete: p.saved ? async () => {
       const keep = S.sundays.find((x) => x.id === date);
-      await store.set('sundays', date, { date, transport: keep?.transport || {}, transportNote: keep?.transportNote || '' });
+      await store.set('sundays', date, { date, transport: keep?.transport || {}, transportTimes: keep?.transportTimes || {}, transportNote: keep?.transportNote || '' });
     } : null,
   });
 }
@@ -915,9 +916,9 @@ function templateForm() {
 /* ================= 차량 수송 ================= */
 const DEFAULT_TRANSPORT = {
   pickup: [
-    { name: '경산터미널', time: '', driver: '' },
-    { name: '둔산', time: '', driver: '' },
-    { name: '상인동', time: '', driver: '' },
+    { name: '경산터미널', time: '09:00', driver: '' },
+    { name: '상인동', time: '09:10', driver: '' },
+    { name: '둔산', time: '10:00', driver: '' },
   ],
   dropoff: [
     { name: '반야월', time: '', driver: '' },
@@ -943,6 +944,12 @@ function driverFor(date, kind, point) {
   if (key in t) return { name: t[key], custom: true };
   return { name: point.driver || '', custom: false };
 }
+/** 해당 주일, 해당 지점의 시간 (주일별 변경 > 기본 시간) */
+function timeFor(date, kind, point) {
+  const t = S.sundays.find((x) => x.id === date)?.transportTimes || {};
+  const v = t[`${TKIND[kind][0]}:${point.name}`];
+  return v ? { time: v, changed: v !== (point.time || '') } : { time: point.time || '', changed: false };
+}
 const ridersFor = (kind, pointName) =>
   activeMembers().filter((m) => m[kind] === pointName);
 
@@ -953,9 +960,10 @@ function transportBlock(date, kind) {
   return `<div class="tblock"><div class="tlabel">${icon} ${label}</div>
     ${pts.map((pt) => {
       const d = driverFor(date, kind, pt);
+      const tm = timeFor(date, kind, pt);
       const riders = ridersFor(kind, pt.name);
       return `<div class="tpt">
-        <div class="tname">${esc(pt.name)}${pt.time ? ` <span class="muted small">${esc(pt.time)}</span>` : ''}</div>
+        <div class="tname">${esc(pt.name)}${tm.time ? ` <span class="${tm.changed ? 'chg' : 'muted'} small">${esc(tm.time)}${tm.changed ? ` (평소 ${esc(pt.time || '-')})` : ''}</span>` : ''}</div>
         <div class="tdrv">${d.name ? `🚐 <b>${esc(d.name)}</b>${d.custom ? '' : ' <span class="muted tiny-t">기본</span>'}` : '<span class="miss">운전자 미정</span>'}</div>
         ${riders.length ? `<div class="triders small muted">탑승 ${riders.length}: ${riders.map((m) => esc(m.name)).join(', ')}</div>` : ''}
       </div>`;
@@ -1002,8 +1010,10 @@ function transportForm(date) {
   const values = {};
   ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
     const name = `${kind}${i}`;
-    fields.push({ name, label: `${TKIND[kind][2]} ${TKIND[kind][1]} · ${pt.name}${pt.time ? ` (${pt.time})` : ''}`, type: 'datalist', options: names, placeholder: pt.driver ? `기본: ${pt.driver}` : '운전자 이름' });
+    fields.push({ name, label: `${TKIND[kind][2]} ${TKIND[kind][1]} · ${pt.name} 운전자`, type: 'datalist', options: names, placeholder: pt.driver ? `기본: ${pt.driver}` : '운전자 이름' });
+    fields.push({ name: `${name}t`, label: `${pt.name} 시간${pt.time ? ` (평소 ${pt.time})` : ''}`, type: 'time' });
     values[name] = driverFor(date, kind, pt).name;
+    values[`${name}t`] = timeFor(date, kind, pt).time;
   }));
   fields.push({ name: 'transportNote', label: '차량 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
   values.transportNote = S.sundays.find((x) => x.id === date)?.transportNote || '';
@@ -1012,11 +1022,15 @@ function transportForm(date) {
     fields, values,
     onSubmit: async (d) => {
       const transport = {};
+      const transportTimes = {};
       ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
+        const key = `${TKIND[kind][0]}:${pt.name}`;
         const v = d[`${kind}${i}`];
-        if (v !== (pt.driver || '')) transport[`${TKIND[kind][0]}:${pt.name}`] = v; // 기본과 다를 때만 저장
+        const t = d[`${kind}${i}t`];
+        if (v !== (pt.driver || '')) transport[key] = v; // 기본과 다를 때만 저장
+        if (t && t !== (pt.time || '')) transportTimes[key] = t;
       }));
-      await saveSunday(date, { transport, transportNote: d.transportNote });
+      await saveSunday(date, { transport, transportTimes, transportNote: d.transportNote });
     },
   });
 }
@@ -1191,7 +1205,7 @@ async function sampleData() {
   const ids = [];
   if (!S.config.find((x) => x.key === 'transport')) {
     await store.set('config', 'transport', { key: 'transport', value: {
-      pickup: [{ name: '경산터미널', time: '09:20', driver: '최사랑' }, { name: '둔산', time: '09:30', driver: '' }, { name: '상인동', time: '09:40', driver: '정기쁨' }],
+      pickup: [{ name: '경산터미널', time: '09:00', driver: '최사랑' }, { name: '상인동', time: '09:10', driver: '정기쁨' }, { name: '둔산', time: '10:00', driver: '' }],
       dropoff: [{ name: '반야월', time: '', driver: '최사랑' }, { name: '경산터미널', time: '', driver: '최사랑' }, { name: '둔산', time: '', driver: '' }, { name: '상인동', time: '', driver: '정기쁨' }],
     } });
   }
