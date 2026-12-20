@@ -1,7 +1,7 @@
 // 앱 껍데기(정적 파일)만 캐시: 네트워크 우선, 오프라인일 때만 캐시 사용
 // - 같은 출처의 GET 중 성공(200) 응답만 저장. 오류 응답·다른 출처(Firebase·Google)·데이터는 저장하지 않음
 // - 새 버전은 바로 바꾸지 않고 앱이 '새 버전' 안내를 띄움 → 사용자가 누르면 교체(입력 중인 내용 보호)
-const CACHE = 'deaf-mission-v9';
+const CACHE = 'deaf-mission-v10';
 const STATIC = /\.(?:html|js|css|webmanifest|png|svg|ico|json)$/;
 
 self.addEventListener('install', () => {

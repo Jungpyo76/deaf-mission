@@ -29,8 +29,10 @@ export const PAGES = ['home', 'members', 'zones', 'visits', 'attendance', 'stats
 const browser = await chromium.launch();
 const report = [];
 for (const [w, h] of SIZES) {
-  const touch = w <= 768; // 휴대전화·태블릿은 손가락(44px), PC는 마우스(WCAG 2.5.8 최소 24px)
+  const touch = w <= 768;
+  const LARGE = process.argv.includes('--large'); // 큰 글씨 모드로 점검 // 휴대전화·태블릿은 손가락(44px), PC는 마우스(WCAG 2.5.8 최소 24px)
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
+  if (LARGE) await ctx.addInitScript(() => localStorage.setItem('dm.largeText', '1'));
   const p = await ctx.newPage();
   await p.goto(base + '#/settings');
   await p.waitForTimeout(300);
