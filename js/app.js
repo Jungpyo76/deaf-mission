@@ -660,8 +660,8 @@ const DEFAULT_TPL = {
   worshipTime: '11:00', worshipTitle: '말씀 예배',
   worshipOrder: ['찬송', '암송', '설교', '광고'],
   fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
-  fellowshipTypes: ['회별교제', '팀별교제', '구역교제', '초청교제'],
-  rules: { 1: '회별교제', 2: '팀별교제', 3: ALT, 4: '팀별교제', 5: '회별교제' },
+  fellowshipTypes: ['전체교제 후 팀별교제', '회별교제', '팀별교제', '구역교제', '초청교제', '자유교제'],
+  rules: { 1: '전체교제 후 팀별교제', 2: '회별교제', 3: ALT, 4: '팀별교제', 5: '자유교제' },
   zoneOdd: true, // true: 홀수달 구역교제·짝수달 초청교제
   extraEvents: ['생월축하', '성경읽기 시상', '환영회', '환송회'],
   birthdayWeek: '1', // '' | '1'~'4' | 'last'
