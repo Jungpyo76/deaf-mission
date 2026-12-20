@@ -550,7 +550,8 @@ function eventLi(e) {
   return `<li class="row tap" data-act="editEvent" data-id="${e.id}">
     <div class="date-badge cat-${catKey(e.category)}">${range}</div>
     <div class="grow"><div><b>${esc(e.title)}</b> ${chip(e.category || '기타', 'tiny cat-' + catKey(e.category))}</div>
-    <div class="muted small">${esc([e.time, e.place].filter(Boolean).join(' · '))}</div></div></li>`;
+    <div class="muted small">${esc([e.time, e.place].filter(Boolean).join(' · '))}</div>
+    ${e.note ? `<div class="small clamp">${esc(e.note)}</div>` : ''}</div></li>`;
 }
 
 function eventForm(e, preset = {}) {
@@ -1331,12 +1332,15 @@ const ACTIONS = {
   },
   importPreset: async (el) => {
     const pr = PRESETS.find((x) => x.id === el.dataset.id);
-    const have = new Set(S.events.map((e) => e.id));
+    const have = new Map(S.events.map((e) => [e.id, e]));
+    const F = ['category', 'title', 'date', 'endDate', 'time', 'place', 'note'];
     const fresh = pr.events.filter((e) => !have.has(e.id));
-    if (!fresh.length) return toast('이미 모두 들어 있습니다');
-    if (!confirm(`${pr.title}\n${fresh.length}개 일정을 넣을까요? (이미 있는 ${pr.events.length - fresh.length}개는 건너뜁니다)`)) return;
-    for (const e of fresh) await store.set('events', e.id, e);
-    toast(`${fresh.length}개 일정을 넣었습니다`);
+    const changed = pr.events.filter((e) => have.has(e.id) && F.some((f) => (have.get(e.id)[f] || '') !== (e[f] || '')));
+    if (!fresh.length && !changed.length) return toast('이미 최신 일정이 모두 들어 있습니다');
+    const msg = [fresh.length && `새 일정 ${fresh.length}개 추가`, changed.length && `바뀐 일정 ${changed.length}개 고침 (앱에서 직접 고친 내용은 덮어씀)`].filter(Boolean).join('\n');
+    if (!confirm(`${pr.title}\n${msg}\n계속할까요?`)) return;
+    for (const e of [...fresh, ...changed]) await store.set('events', e.id, e);
+    toast(`${fresh.length + changed.length}개 일정을 반영했습니다`);
   },
   removePreset: async (el) => {
     const pr = PRESETS.find((x) => x.id === el.dataset.id);
