@@ -11,7 +11,32 @@ if (!SA_RAW) {
   console.log('FIREBASE_SERVICE_ACCOUNT 비밀값이 없어 건너뜁니다 (README의 "휴대폰 알림 켜기" 참고).');
   process.exit(0);
 }
-const SA = JSON.parse(SA_RAW);
+/** 붙여 넣을 때 줄바꿈이 바뀌어도 읽을 수 있게: 문자열 안의 실제 줄바꿈을 \n으로 */
+function parseKey(raw) {
+  try { return JSON.parse(raw); } catch { /* 아래에서 고쳐서 다시 */ }
+  let out = '', inStr = false, esc = false;
+  for (const ch of raw.trim()) {
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      else if (ch === '\n') { out += '\\n'; continue; }
+      else if (ch === '\r') continue;
+    } else if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return JSON.parse(out);
+}
+let SA;
+try { SA = parseKey(SA_RAW); } catch (e) {
+  console.log('FIREBASE_SERVICE_ACCOUNT 값을 읽을 수 없습니다. 내려받은 JSON 파일 내용 전체({ 부터 } 까지)를 그대로 붙여 넣었는지 확인하세요. (' + e.message.replace(/".*$/, '') + ')');
+  process.exit(1);
+}
+if (!SA.private_key || !SA.client_email || !SA.project_id) {
+  console.log('서비스 계정 JSON에 private_key·client_email·project_id가 없습니다. Firebase 콘솔 → 서비스 계정 → 새 비공개 키 생성으로 받은 파일인지 확인하세요.');
+  process.exit(1);
+}
+SA.private_key = SA.private_key.replace(/\\n/g, '\n');
 const PID = SA.project_id;
 const DB = `https://firestore.googleapis.com/v1/projects/${PID}/databases/(default)/documents`;
 
