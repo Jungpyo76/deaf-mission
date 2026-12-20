@@ -387,7 +387,7 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
   }
   body[data-page] main > .card { margin: 0; }
   main > .seg, main > .monthnav, main > .filters, main > .banner, main > .quick, main > .back,
-  main > .searchbar, main > p, main > h1, main > .table-wrap, main > .card.wide, main > .card.fixed { grid-column: 1 / -1; }
+  main > .searchbar, main > p, main > h1, main > .table-wrap, main > .card.wide, main > .card.fixed, main > .home-top { grid-column: 1 / -1; }
   .seg { max-width: 520px; }
   .quick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .members { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -473,3 +473,92 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .bulkbar { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 64px); z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-top: 1px solid var(--bd); box-shadow: 0 -2px 8px rgba(0,0,0,.06); }
 .bulkbar span { flex: 1; }
 @media (min-width: 900px) { .bulkbar { left: var(--side); bottom: 0; } }
+.warn-text { color: var(--danger, #b3261e); }
+/* 백업 가져오기 미리보기 */
+.tablewrap { overflow-x: auto; margin: 8px 0; }
+table.simple { border-collapse: collapse; width: 100%; font-size: .9rem; }
+table.simple th, table.simple td { border-bottom: 1px solid #e3e8ee; padding: 6px 8px; text-align: center; white-space: nowrap; }
+table.simple td:first-child { text-align: left; }
+label.radio { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+fieldset.field { border: 0; padding: 0; margin: 8px 0; }
+label.radio input { width: auto; flex: none; margin: 0; min-height: 0; }
+label.radio { justify-content: flex-start; text-align: left; }
+.att-state:empty { display: none; }
+.att-state { margin-top: 4px; }
+/* 홈: 주일 준비 */
+.home-top { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.home-top .seg { margin: 0; }
+.home-top .seg button { min-height: 44px; border: 0; background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
+.home-top .seg button.on { background: #fff; color: var(--c); }
+.go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 10px; }
+.go-row button { min-height: 44px; }
+.ready li { align-items: center; gap: 8px; }
+.ready li.warn { color: var(--bad); }
+.ready li .btnlike { min-height: 44px; }
+.ok-text { color: #2e7d32; font-weight: 600; }
+.dbl { color: #a15c00; font-weight: 600; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media print { .home-top, .go-row { display: none !important; } }
+@media (min-width: 900px) { .home-top { flex-direction: row; align-items: center; justify-content: space-between; } .home-top .seg { flex: 0 1 520px; } }
+/* 연결 끊김·새 버전 안내 (하단 탭 위) */
+.statusbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 60;
+  width: min(560px, calc(100% - 24px)); background: #263238; color: #fff; border-radius: 12px; padding: 10px 14px; font-size: .95rem;
+  box-shadow: 0 4px 14px rgba(0,0,0,.2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.statusbar + .statusbar { bottom: calc(136px + env(safe-area-inset-bottom)); }
+.statusbar button { min-height: 40px; }
+@media (min-width: 900px) { .statusbar { bottom: 20px; } }
+@media print { .statusbar { display: none !important; } }
+
+/* ===== 5단계: 읽기 쉬움·터치 영역·키보드 ===== */
+/* 로그인·안내 화면: 사이드바 여백 없이 화면 정가운데 */
+body.bare { padding-left: 0 !important; padding-bottom: 0; }
+.login { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  max-width: 480px; margin: 0 auto; padding: 24px 20px; text-align: center; }
+.login .help { font-size: .9rem; margin-top: 18px; }
+
+/* 큰 글씨 (기기별 설정) */
+:root.large { font-size: 19.5px; }
+
+/* 보조 글씨 최소 약 14px */
+.chip, .chips .chip { font-size: .88rem; }
+.chip.tiny { font-size: .84rem; }
+.date-badge { font-size: .88rem; }
+.tiny-t, .att .gp, .wd, .fchip .cnt, .stats3 span, .qbtn span, .chip.vol, .photo-prev span, .zh, .bl, .catmore, .mlink, .cal .cell .dn, .vcell span, .vcell span.interp, .muted.small, .small .muted { font-size: .84rem; }
+
+/* 터치 영역 약 44px */
+.ghost, .btnlike, .primary, .danger { min-height: 44px; }
+.ghost.small { min-height: 44px; padding: 8px 12px; font-size: .9rem; }
+.icon { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.fchip { min-height: 44px; padding: 8px 14px; font-size: .9rem; }
+.seg a, .seg button { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+.more { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; margin: -6px -6px -6px 0; }
+.back { display: inline-flex; align-items: center; min-height: 44px; }
+.tick, .todo .tick { min-width: 44px; min-height: 44px; }
+.catmore { min-height: 44px; }
+.tabs a { min-height: 48px; }
+@media (max-width: 600px) { .catf .fchip { min-height: 44px; padding: 6px 12px; font-size: .9rem; } }
+/* 손가락으로 쓰는 기기에서만: 촘촘한 표·목록 안 링크도 넉넉하게 */
+/* 작은 안내 문장 속 링크: 마우스에서도 누르기 쉽게 */
+main .small a, main a.small { display: inline-block; padding: 4px 0; }
+@media (pointer: coarse) {
+  .zn, .mlink { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  .row > a.grow { min-height: 44px; display: flex; align-items: center; }
+  /* 작은 안내 문장 속 링크 */
+  main .small a, main a.small { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+/* 키보드 이동: 지금 위치가 잘 보이게 */
+:focus-visible { outline: 3px solid #f4b400; outline-offset: 2px; border-radius: 6px; }
+[data-act][tabindex]:focus-visible { outline-offset: -2px; }
+@media print { :focus-visible { outline: none; } }
+
+/* A4 인쇄: 조작 버튼·필터 없이 내용만 (할 일 체크칸은 완료 표시로 남김) */
+@page { size: A4; margin: 12mm; }
+@media print {
+  main button:not(.tick), label.btnlike, .catwrap, .catf, .catmore, .statusbar, .toast, .ask, #modal { display: none !important; }
+  .tick { border-color: #888 !important; color: #000 !important; background: #fff !important; }
+  table { break-inside: auto; } tr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  a { color: inherit; }
+  main a[href="#/settings"] { display: none !important; }
+}

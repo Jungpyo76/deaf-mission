@@ -1,0 +1,727 @@
+// 브라우저 회귀 테스트 (Playwright). 가상 데이터만 사용, 실제 Firebase 접속 없음.
+// 실행: npm run test:e2e
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { makeSchedule } = await import('../../tools/notify-core.mjs');
+const { chromium } = require('playwright');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+
+let SW_SUFFIX = ''; // 새 버전 배포 흉내
+/** fake=true: store.js를 가짜 저장소로 바꿔서 공유 모드를 흉내. false: 체험 모드(localStorage) */
+function serve(fake) {
+  return http.createServer((req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.endsWith('/')) p += 'index.html';
+    if (p === '/js/firebase-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('export const firebaseConfig={apiKey:""};'); }
+    if (fake && p === '/js/store.js') p = '/tests/e2e/fake-store.js';
+    if (p === '/sw.js' && SW_SUFFIX) { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8') + SW_SUFFIX); }
+    const f = path.join(ROOT, p);
+    if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(res);
+  });
+}
+const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+
+const results = [];
+async function check(name, fn) {
+  try { await fn(); results.push([name, true]); console.log('ok  ', name); } catch (e) {
+    results.push([name, false]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]);
+    // 실패 화면 저장(가상 데이터만): E2E_SHOTS=폴더
+    if (process.env.E2E_SHOTS) for (const ctx of browser.contexts()) for (const pg of ctx.pages()) await pg.screenshot({ path: path.join(process.env.E2E_SHOTS, `${results.length}.png`) }).catch(() => {});
+    for (const ctx of browser.contexts()) await ctx.close().catch(() => {});
+  }
+}
+const assert = (c, m) => { if (!c) throw new Error(m); };
+
+const fakeSrv = serve(true); const fakePort = await listen(fakeSrv);
+const localSrv = serve(false); const localPort = await listen(localSrv);
+const browser = await chromium.launch();
+
+async function open(u, hash = '', opt = {}) {
+  const ctx = await browser.newContext({ viewport: opt.viewport || { width: 390, height: 844 } });
+  if (u) await ctx.addInitScript((v) => localStorage.setItem('e2e_user', v), JSON.stringify(u));
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`http://127.0.0.1:${u ? fakePort : localPort}/index.html${hash}`);
+  await page.waitForTimeout(400);
+  page.errors = errors;
+  return page;
+}
+const visible = (page, sel) => page.locator(sel).first().isVisible().catch(() => false);
+const subscribed = (page) => page.evaluate(() => window.__fake.log.filter((x) => x[0] === 'subscribe').map((x) => x[1]));
+
+// ---- 로그인 결과 화면 ----
+for (const [state, text] of [['needLogin', 'Google 계정으로 로그인'], ['denied', '등록되지 않은 계정'], ['disabled', '사용이 중지된 계정'], ['error', '연결할 수 없습니다']]) {
+  await check(`로그인 결과 화면: ${state}`, async () => {
+    const p = await open({ email: 'x@example.test', state });
+    assert(await p.getByText(text).first().isVisible(), `'${text}' 안 보임`);
+    assert(!(await p.evaluate(() => window.__fake.log.length)), '구독하면 안 됨');
+    await p.context().close();
+  });
+}
+
+// ---- 역할별 구독 ----
+await check('일반 열람: 출석·심방·계정 컬렉션 구독 안 함', async () => {
+  const p = await open({ email: 'viewer@example.test', roles: ['viewer'] });
+  const s = await subscribed(p);
+  for (const c of ['attendance', 'visits', 'allowed']) assert(!s.includes(c), `${c} 구독됨`);
+  assert(s.includes('members') && s.includes('events'), '기본 컬렉션 구독 안 됨');
+  assert(!(await visible(p, 'text=최근 심방')), '홈에 심방 카드가 보임');
+  assert(!(await visible(p, 'text=최근 출석')), '홈에 출석 카드가 보임');
+  assert(!(await visible(p, 'nav.tabs a[data-page="attendance"]')), '출석 탭이 보임');
+  assert(!(await visible(p, 'button:has-text("공지 쓰기")')), '공지 쓰기 버튼이 보임');
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+await check('관리자: 모든 컬렉션 구독', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] });
+  const s = await subscribed(p);
+  for (const c of ['members', 'attendance', 'visits', 'allowed', 'config']) assert(s.includes(c), `${c} 구독 안 됨`);
+  assert(await visible(p, 'text=최근 심방'), '심방 카드 없음');
+  await p.context().close();
+});
+
+// ---- 직접 URL 접근 ----
+for (const hash of ['#/visits', '#/attendance', '#/stats', '#/photos']) {
+  await check(`일반 열람이 ${hash} 직접 접근 → 권한 없음`, async () => {
+    const p = await open({ email: 'viewer@example.test', roles: ['viewer'] }, hash);
+    assert(await visible(p, 'text=권한이 없습니다'), '권한 없음 화면이 아님');
+    assert(!(await visible(p, 'text=가상 내용')), '심방 내용이 보임');
+    await p.context().close();
+  });
+}
+await check('일반 열람의 설정: 계정 관리·백업 숨김', async () => {
+  const p = await open({ email: 'viewer@example.test', roles: ['viewer'] }, '#/settings');
+  assert(!(await visible(p, 'text=봉사자 계정·권한')), '계정 관리가 보임');
+  assert(!(await visible(p, 'button:has-text("백업 내보내기")')), '백업 버튼이 보임');
+  assert(await visible(p, 'text=내 권한'), '내 권한 없음');
+  await p.context().close();
+});
+await check('출석 담당: 출석 화면 사용, 기록 삭제 버튼 없음, 심방 차단', async () => {
+  const p = await open({ email: 'att@example.test', roles: ['attendance'] }, '#/attendance');
+  assert(!(await visible(p, 'text=권한이 없습니다')), '출석 화면이 막힘');
+  assert(await visible(p, '[data-act="attSave"]'), '저장 버튼 없음');
+  assert(!(await visible(p, '[data-act="attDelete"]')), '삭제 버튼이 보임');
+  await p.goto(p.url().replace(/#.*/, '#/visits'));
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=권한이 없습니다'), '심방 화면이 열림');
+  await p.context().close();
+});
+await check('구독 실패 시 안내 표시', async () => {
+  const p = await open({ email: 'viewer@example.test', roles: ['viewer'], failCols: ['events'] });
+  assert(await visible(p, 'text=일부 자료를 불러오지 못했습니다'), '실패 안내 없음');
+  await p.context().close();
+});
+
+// ---- 권한 회수·변경 ----
+await check('사용 중 권한 회수 → 구독 해제·데이터 정리·안내', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/visits');
+  assert(await visible(p, 'text=가상 내용'), '심방이 안 보임(사전 조건)');
+  await p.evaluate(() => window.__fake.setSelf(null));
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=등록되지 않은 계정'), '차단 화면 아님');
+  assert(!(await visible(p, 'text=가상 내용')), '민감 정보가 남아 있음');
+  const un = await p.evaluate(() => window.__fake.log.filter((x) => x[0] === 'unsubscribe').length);
+  assert(un >= 5, `구독 해제 ${un}건`);
+  await p.context().close();
+});
+await check('사용 중 중지 → 중지 화면', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] });
+  await p.evaluate(() => window.__fake.setSelf({ roles: ['admin'], enabled: false }));
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=사용이 중지된 계정'), '중지 화면 아님');
+  await p.context().close();
+});
+await check('사용 중 역할 축소(관리자→열람) → 심방 즉시 차단', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/visits');
+  await p.evaluate(() => window.__fake.setSelf({ roles: ['viewer'], enabled: true }));
+  await p.waitForTimeout(300);
+  assert(await visible(p, 'text=권한이 없습니다'), '심방 화면이 계속 열림');
+  const s = await p.evaluate(() => window.__fake.data && window.__fake.log.filter((x) => x[0] === 'subscribe').map((x) => x[1]));
+  assert(s.filter((c) => c === 'visits').length === 1, '심방 재구독됨');
+  await p.context().close();
+});
+
+// ---- 계정 관리 ----
+await check('관리자: 새 계정은 일반 열람으로 추가 + 변경 이력', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/settings');
+  await p.click('[data-act="addAllowed"]');
+  await p.fill('input[name="email"]', 'New@Example.test');
+  await p.fill('input[name="name"]', '가상신규');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  const r = await p.evaluate(() => [window.__fake.data.allowed.find((a) => a.id === 'new@example.test'), window.__fake.data.audit]);
+  assert(r[0] && r[0].roles.join() === 'viewer' && r[0].enabled === true, JSON.stringify(r[0]));
+  assert(r[1].some((a) => a.col === 'allowed' && a.docId === 'new@example.test'), '이력 없음');
+  assert(!JSON.stringify(r[1]).includes('가상신규'), '이력에 이름이 들어감');
+  await p.context().close();
+});
+await check('관리자: 마지막 관리자 해제 거부', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/settings');
+  await p.click('[data-act="editAccount"][data-id="admin@example.test"]');
+  await p.click('.sheet label.check:has-text("관리자")');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  const a = await p.evaluate(() => window.__fake.data.allowed.find((x) => x.id === 'admin@example.test'));
+  assert(a.roles.includes('admin'), '관리자 권한이 빠짐');
+  assert(await visible(p, 'text=최소 1명'), '안내 없음');
+  await p.context().close();
+});
+await check('관리자: 다른 계정 역할 부여·중지', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/settings');
+  await p.click('[data-act="editAccount"][data-id="viewer@example.test"]');
+  await p.click('.sheet label.check:has-text("출석 담당")');
+  await p.selectOption('.sheet select[name="enabled"]', 'off');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  const a = await p.evaluate(() => window.__fake.data.allowed.find((x) => x.id === 'viewer@example.test'));
+  assert(a.roles.includes('attendance') && a.roles.includes('viewer') && a.enabled === false, JSON.stringify(a));
+  await p.context().close();
+});
+
+// ---- 체험 모드 회귀 ----
+await check('체험 모드: 모든 메뉴 열림, 오류 없음', async () => {
+  const p = await open(null);
+  for (const h of ['#/home', '#/members', '#/zones', '#/visits', '#/attendance', '#/stats', '#/schedule', '#/edu', '#/sunday', '#/roles', '#/transport', '#/minutes', '#/settings', '#/notify', '#/photos']) {
+    await p.goto(p.url().replace(/#.*|$/, h));
+    await p.waitForTimeout(120);
+    assert(!(await visible(p, 'text=권한이 없습니다')), `${h} 막힘`);
+  }
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+
+// ================= 2단계: 출석·휴지통·백업 =================
+const ADMIN = { email: 'admin@example.test', roles: ['admin'] };
+async function pickSession(p, date, service = '주일 말씀') {
+  await p.evaluate(([d, sv]) => {
+    const di = document.getElementById('attDate'); di.value = d;
+    const si = document.getElementById('attService'); si.value = sv;
+    si.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [date, service]);
+  await p.waitForTimeout(100);
+}
+const attDocs = (p, date) => p.evaluate((d) => window.__fake.data.attendance.filter((a) => a.date === d), date);
+const saveAndWait = async (p) => { await p.click('[data-act="attSave"]'); await p.waitForTimeout(450); };
+
+await check('출석 새 세션: 고정 ID(날짜_예배키)로 저장, 다시 저장해도 문서 1개', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-20');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await saveAndWait(p);
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-20');
+  assert(d.length === 1 && d[0].id === '2026-12-20_sun', JSON.stringify(d.map((x) => x.id)));
+  assert(d[0].present.sort().join() === 'm1,m2', d[0].present.join());
+  assert(d[0].serviceKey === 'sun', 'serviceKey 없음');
+  assert(await visible(p, 'text=저장 완료'), '저장 완료 표시 없음');
+  await p.context().close();
+});
+await check('예전 기록(랜덤 ID·예전 예배 이름)은 그 문서를 이어서 씀', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, 'text=저장된 기록'), '예전 기록을 못 찾음');
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-13');
+  assert(d.length === 1 && d[0].id === 'a1', JSON.stringify(d.map((x) => x.id)));
+  assert(d[0].present.sort().join() === 'm1,m2', d[0].present.join());
+  await p.context().close();
+});
+await check('T03: 다른 기기가 그 사이 체크한 성도도 보존', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { present: ['m1', 'v1'] }));
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-13');
+  assert(d[0].present.sort().join() === 'm1,m2,v1', d[0].present.join());
+  await p.context().close();
+});
+await check('T04: 화면엔 없던 기록을 다른 기기가 먼저 만든 경우에도 문서 1개로 합침', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-27');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', '2026-12-27_sun', { date: '2026-12-27', service: '주일 말씀', present: ['m2'], guests: 4 }));
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-27');
+  assert(d.length === 1, `문서 ${d.length}개`);
+  assert(d[0].present.sort().join() === 'm1,m2' && d[0].guests === 4, JSON.stringify(d[0]));
+  await p.context().close();
+});
+await check('T05: 방문자 수를 둘이 다르게 바꾸면 물어보고, 고른 값으로 저장', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.fill('#attGuests', '3');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { guests: 5 }));
+  await p.click('[data-act="attSave"]');
+  await p.waitForSelector('.ask-box', { timeout: 2000 });
+  assert(await visible(p, '.ask-box >> text=방문자 수'), '충돌 안내 없음');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(450);
+  let d = await attDocs(p, '2026-12-13');
+  assert(d[0].guests === 3, '내 값 아님: ' + d[0].guests);
+  // 반대로 '다른 봉사자 값 유지'
+  await p.fill('#attGuests', '7');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { guests: 9 }));
+  await p.click('[data-act="attSave"]');
+  await p.waitForSelector('.ask-box');
+  await p.click('.ask-box [data-no]');
+  await p.waitForTimeout(450);
+  d = await attDocs(p, '2026-12-13');
+  assert(d[0].guests === 9, '서버 값 아님: ' + d[0].guests);
+  await p.context().close();
+});
+await check('T06: 저장 실패 → 실패 표시·변경 유지, 다시 저장하면 성공', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-03');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await p.evaluate(() => window.__fake.failOnce());
+  await saveAndWait(p);
+  assert(await visible(p, 'text=저장 실패'), '실패 표시 없음');
+  assert((await attDocs(p, '2027-01-03')).length === 0, '실패인데 저장됨');
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '체크가 사라짐');
+  await saveAndWait(p);
+  assert((await attDocs(p, '2027-01-03')).length === 1, '재시도 실패');
+  await p.context().close();
+});
+await check('T06: 저장 버튼 연타 → 저장 1번, 저장 중 버튼 잠김', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-10');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  const before = await p.evaluate(() => window.__fake.txCount);
+  await p.evaluate(() => { const b = document.querySelector('[data-act="attSave"]'); b.click(); b.click(); });
+  await p.waitForTimeout(30);
+  assert(await p.locator('[data-act="attSave"][disabled]').count() === 1, '저장 중 버튼이 잠기지 않음');
+  await p.evaluate(() => document.querySelector('[data-act="attSave"]').click());
+  await p.waitForTimeout(450);
+  const n = await p.evaluate(() => window.__fake.txCount) - before;
+  assert(n === 1, `저장 ${n}번`);
+  await p.context().close();
+});
+await check('출석 담당: 저장된 기록을 열어도 삭제 버튼 없음', async () => {
+  const p = await open({ email: 'att@example.test', roles: ['attendance'] }, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, 'text=저장된 기록'), '기록이 안 열림');
+  assert(!(await visible(p, '[data-act="attDelete"]')), '삭제 버튼이 보임');
+  await p.context().close();
+});
+await check('출석 기록 삭제 → 휴지통(논리 삭제) → 되살리기', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.click('[data-act="attDelete"]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(200);
+  let a = (await attDocs(p, '2026-12-13'))[0];
+  assert(a && a.deleted === true, '문서가 지워졌거나 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(200);
+  await p.click('[data-act="restoreAtt"]');
+  await p.waitForTimeout(200);
+  a = (await attDocs(p, '2026-12-13'))[0];
+  assert(a.deleted === false, '되살리지 못함');
+  await p.context().close();
+});
+await check('성도 삭제 → 휴지통, 출석 이력 이름 유지, 되살리기', async () => {
+  const p = await open(ADMIN, '#/member/m1');
+  await p.click('[data-act="editMember"]');
+  await p.click('.sheet [data-del]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(200);
+  const m = await p.evaluate(() => window.__fake.data.members.find((x) => x.id === 'm1'));
+  assert(m && m.deleted === true, '논리 삭제 아님');
+  await p.goto(p.url().replace(/#.*/, '#/members'));
+  await p.waitForTimeout(150);
+  assert(!(await visible(p, 'text=가상성도1')), '명단에 남아 있음');
+  await p.goto(p.url().replace(/#.*/, '#/attendance'));
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, '[data-act="attToggle"][data-id="m1"]:has-text("가상성도1")'), '삭제된 성도의 출석 이력 이름이 사라짐');
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.card:has-text("휴지통") >> text=가상성도1'), '휴지통에 없음');
+  await p.click('[data-act="restoreMember"][data-id="m1"]');
+  await p.waitForTimeout(150);
+  assert((await p.evaluate(() => window.__fake.data.members.find((x) => x.id === 'm1'))).deleted === false, '되살리지 못함');
+  await p.context().close();
+});
+await check('중복 점검: 같은 날 같은 예배 기록 2개 표시, 자동 삭제 없음', async () => {
+  const ctxp = await open(ADMIN, '#/home');
+  await ctxp.evaluate(() => { window.__fake.data.attendance.push({ id: 'dupX', date: '2026-12-13', service: '주일 말씀', present: ['m2'] }); window.__fake.emit('attendance'); });
+  await ctxp.goto(ctxp.url().replace(/#.*/, '#/settings'));
+  await ctxp.waitForTimeout(150);
+  assert(await visible(ctxp, 'text=1곳'), '중복 보고 없음');
+  assert((await attDocs(ctxp, '2026-12-13')).length === 2, '자동으로 지움');
+  await ctxp.goto(ctxp.url().replace(/#.*/, '#/attendance'));
+  await pickSession(ctxp, '2026-12-13');
+  assert(await visible(ctxp, 'text=기록이 2개'), '출석 화면 경고 없음');
+  await ctxp.context().close();
+});
+await check('백업 v2 내보내기: 경고 후 내보냄, 권한·토큰 없음', async () => {
+  const p = await open(ADMIN, '#/settings');
+  await p.click('[data-act="exportData"]');
+  assert(await visible(p, '.ask-box >> text=개인정보'), '경고 없음');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.ask-box [data-yes]')]);
+  const j = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  assert(j.schemaVersion === 2 && j.counts.members === 3, JSON.stringify(j.counts));
+  assert(!j.data.allowed && !j.allowed, '계정 정보 포함');
+  assert(await p.evaluate(() => window.__fake.data.audit.some((a) => a.type === 'backup.export')), '이력 없음');
+  await p.context().close();
+});
+await check('T08: 가져오기 미리보기 — 쓰기 전 분류, 기본은 충돌 건너뜀, 실제 건수 보고', async () => {
+  const p = await open(ADMIN, '#/settings');
+  const file = { app: 'deaf-mission', schemaVersion: 2, data: {
+    members: [{ id: 'm1', name: '가상성도1', kind: '농인', status: '출석', group: '1구역', comm: ['수어'] }, { id: 'm2', name: '바뀐이름' }, { id: 'm7', name: '가상추가' }, { name: 'ID없음' }],
+    allowed: [{ id: 'evil@example.test', roles: ['admin'] }] } };
+  const before = await p.evaluate(() => JSON.stringify(window.__fake.data.members));
+  await p.setInputFiles('#importFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await p.waitForTimeout(200);
+  assert(await visible(p, '.sheet >> text=백업 가져오기'), '미리보기 없음');
+  const cells = await p.locator('.sheet table tbody tr').first().locator('td').allInnerTexts();
+  assert(cells.slice(1).join() === '1,1,1,1', '분류 ' + cells.join());
+  assert(await p.evaluate((b) => JSON.stringify(window.__fake.data.members) === b, before), '미리보기에서 저장됨');
+  await p.click('.sheet button[type=submit]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  const ms = await p.evaluate(() => window.__fake.data.members);
+  assert(ms.find((m) => m.id === 'm7'), '추가 안 됨');
+  assert(ms.find((m) => m.id === 'm2').name === '가상성도2', '충돌을 덮어씀');
+  assert(!(await p.evaluate(() => window.__fake.data.allowed.some((a) => a.id === 'evil@example.test'))), '권한을 가져옴');
+  assert(await visible(p, '.sheet >> text=1건 저장 완료'), '결과 보고 없음');
+  await p.context().close();
+});
+await check('T08: 잘못된 파일은 아무것도 쓰지 않음', async () => {
+  const p = await open(ADMIN, '#/settings');
+  await p.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"schemaVersion":2,"counts":{"members":5},"data":{"members":[{"id":"q","name":"a"}]}}') });
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=가져올 수 없습니다'), '거부 안내 없음');
+  assert(!(await p.evaluate(() => window.__fake.data.members.some((m) => m.id === 'q'))), '저장됨');
+  await p.context().close();
+});
+await check('관리자: 변경 이력 보기', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-17');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await saveAndWait(p);
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  await p.click('[data-act="showAudit"]');
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.sheet >> text=출석 저장'), '이력 없음');
+  const au = await p.evaluate(() => JSON.stringify(window.__fake.data.audit));
+  assert(!au.includes('가상성도'), '이력에 개인정보');
+  await p.context().close();
+});
+
+await check('체험 모드: 출석 저장·재저장 문서 1개', async () => {
+  const p = await open(null, '#/attendance');
+  await p.evaluate(() => localStorage.setItem('dm_members', JSON.stringify([{ id: 'l1', name: '가상A', kind: '농인', status: '출석' }, { id: 'l2', name: '가상B', kind: '농인', status: '출석' }])));
+  await p.reload();
+  await p.waitForTimeout(300);
+  await pickSession(p, '2027-03-07');
+  await p.locator('[data-act="attToggle"]').first().click();
+  await saveAndWait(p);
+  await p.locator('[data-act="attToggle"]').nth(1).click();
+  await saveAndWait(p);
+  const d = await p.evaluate(() => JSON.parse(localStorage.getItem('dm_attendance') || '[]').filter((a) => a.date === '2027-03-07'));
+  assert(d.length === 1 && d[0].present.length === 2, JSON.stringify(d.map((x) => [x.id, x.present.length])));
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+
+// ================= 3단계: 홈·담당자 연결 =================
+const sunOf = (p) => p.locator('.go-row [data-act="homeGo"][data-to="roles"]').getAttribute('data-date');
+const seed = async (p, fn, arg) => { const r = await p.evaluate(fn, arg); await p.waitForTimeout(150); return r; };
+async function fillRole(p, date, role, person, { confirm = true } = {}) {
+  await p.keyboard.press('Escape'); // 열려 있는 입력창 닫기
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(150);
+  await p.click(`[data-act="editRoleCell"][data-date="${date}"][data-role="${role}"]`);
+  await p.fill('.sheet input[name="person"]', person);
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(150);
+  if (await p.locator('.ask-box').count()) { await p.click(confirm ? '.ask-box [data-yes]' : '.ask-box [data-no]'); await p.waitForTimeout(150); }
+}
+const rolesOn = (p, date, role) => p.evaluate(([d, r]) => window.__fake.data.roles.filter((x) => x.date === d && x.role === r), [date, role]);
+
+await check('홈: 이번/다음 주일 전환, 준비 상태(담당 미정·운전자 미정) 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d0 = await sunOf(p);
+  assert(await visible(p, 'text=준비 상태'), '준비 상태 없음');
+  assert(await visible(p, '.ready >> text=담당 미정'), '담당 미정 없음');
+  assert(await visible(p, '.ready >> text=운전자 미정'), '운전자 미정 없음');
+  await p.click('[data-act="homeSun"][data-v="1"]');
+  await p.waitForTimeout(100);
+  const d1 = await sunOf(p);
+  assert((new Date(d1) - new Date(d0)) / 864e5 === 7, `${d0} → ${d1}`);
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+await check('홈 → 출석 체크: 선택한 주일 유지', async () => {
+  const p = await open(ADMIN, '#/home');
+  await p.click('[data-act="homeSun"][data-v="1"]');
+  await p.waitForTimeout(100);
+  const d1 = await sunOf(p);
+  await p.click('[data-act="homeGo"][data-to="attendance"]');
+  await p.waitForTimeout(150);
+  assert(await p.inputValue('#attDate') === d1, '날짜가 바뀜');
+  await p.context().close();
+});
+await check('역할 배정: 동명이인은 확인 후 미확정, "이름 · 구역"으로 고르면 연결', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await seed(p, () => { window.__fake.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' }); window.__fake.emit('members'); });
+  await fillRole(p, d, '찬송', '가상성도1');
+  let r = await rolesOn(p, d, '찬송');
+  assert(r.length === 1 && r[0].personIds[0] === null, JSON.stringify(r));
+  await fillRole(p, d, '찬송', '가상성도1 · 3구역');
+  r = await rolesOn(p, d, '찬송');
+  assert(r[0].personIds[0] === 'm5' && r[0].person === '가상성도1', JSON.stringify(r));
+  await p.context().close();
+});
+await check('겸임: 같은 날 두 역할이면 확인, 표에 ⚠ 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await fillRole(p, d, '찬송', '가상성도2');
+  await fillRole(p, d, '광고', '가상성도2', { confirm: false });
+  assert((await rolesOn(p, d, '광고')).length === 0, '취소했는데 저장됨');
+  await fillRole(p, d, '광고', '가상성도2');
+  assert((await rolesOn(p, d, '광고')).length === 1, '겸임 저장 안 됨');
+  assert(await visible(p, '.dbl'), '⚠ 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/home'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.ready >> text=겸임'), '홈 준비 상태에 겸임 없음');
+  await p.context().close();
+});
+await check('개명: ID로 연결된 역할은 새 이름으로 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await fillRole(p, d, '설교', '가상성도2');
+  await seed(p, () => { window.__fake.data.members.find((m) => m.id === 'm2').name = '가상개명'; window.__fake.emit('members'); });
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, `[data-act="editRoleCell"][data-date="${d}"][data-role="설교"] >> text=가상개명`), '새 이름 아님');
+  await p.context().close();
+});
+await check('나의 업무: ID로 내 역할·할 일만 (동명이인 다른 사람 제외)', async () => {
+  const p = await open({ email: 'v@example.test', roles: ['viewer'], memberId: 'm1' }, '#/home');
+  const d = await sunOf(p);
+  await seed(p, (dd) => {
+    const f = window.__fake;
+    f.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' });
+    f.data.roles.push({ id: 'r1', date: dd, role: '암송', person: '가상성도1', personIds: ['m1'] });
+    f.data.roles.push({ id: 'r2', date: dd, role: '광고', person: '가상성도1', personIds: ['m5'] });
+    f.data.minutes.push({ id: 'mn1', date: dd, title: '가상회의', todos: [{ text: '가상할일A', who: '가상성도1', whoIds: ['m1'] }, { text: '가상할일B', who: '가상성도1', whoIds: ['m5'] }] });
+    ['members', 'roles', 'minutes'].forEach((c) => f.emit(c));
+  }, d);
+  const card = p.locator('.card:has-text("나의 업무")');
+  assert(await card.locator('text=암송').count() === 1, '내 역할 없음');
+  assert(await card.locator('text=광고').count() === 0, '동명이인 역할이 보임');
+  assert(await card.locator('text=가상할일A').count() === 1, '내 할 일 없음');
+  assert(await card.locator('text=가상할일B').count() === 0, '남의 할 일이 보임');
+  await p.context().close();
+});
+await check('회의 할 일 완료: 일반 열람 가능, 다른 사람의 완료 표시 보존', async () => {
+  const p = await open({ email: 'v@example.test', roles: ['viewer'] }, '#/home');
+  await seed(p, () => { const f = window.__fake; f.data.minutes.push({ id: 'mn2', date: '2026-12-01', title: 'x', todos: [{ text: '가상A' }, { text: '가상B' }] }); f.emit('minutes'); });
+  await p.goto(p.url().replace(/#.*/, '#/minute/mn2'));
+  await p.waitForTimeout(150);
+  await seed(p, () => { window.__fake.data.minutes.find((m) => m.id === 'mn2').todos[1].done = true; }); // 다른 기기
+  await p.click('[data-act="toggleTodo"][data-i="0"]');
+  await p.waitForTimeout(300);
+  const t = await p.evaluate(() => window.__fake.data.minutes.find((m) => m.id === 'mn2').todos.map((x) => !!x.done));
+  assert(t.join() === 'true,true', t.join());
+  await p.context().close();
+});
+await check('담당자 연결 점검: 유일 일치만 연결, 동명이인·외부는 그대로', async () => {
+  const p = await open(ADMIN, '#/home');
+  await seed(p, () => {
+    const f = window.__fake;
+    f.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' });
+    f.data.roles.push({ id: 'o1', date: '2026-11-01', role: '찬송', person: '가상성도2' });
+    f.data.roles.push({ id: 'o2', date: '2026-11-01', role: '광고', person: '가상성도1' });
+    f.data.roles.push({ id: 'o3', date: '2026-11-01', role: '설교', person: '외부강사' });
+    f.data.sundays.push({ id: '2026-11-01', date: '2026-11-01', transport: { 'P:둔산': '가상봉사자' } });
+    ['members', 'roles', 'sundays'].forEach((c) => f.emit(c));
+  });
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.card:has-text("담당자 연결 점검") >> text=연결 가능 2건'), '연결 가능 건수 다름');
+  await p.click('[data-act="linkPeople"]');
+  assert(await visible(p, '.ask-box >> text=역할표'), '미리보기 없음');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  const r = await p.evaluate(() => Object.fromEntries(window.__fake.data.roles.filter((x) => x.id.startsWith('o')).map((x) => [x.id, x.personIds || null])));
+  assert(JSON.stringify(r) === JSON.stringify({ o1: ['m2'], o2: null, o3: null }), JSON.stringify(r));
+  const sd = await p.evaluate(() => window.__fake.data.sundays.find((x) => x.id === '2026-11-01'));
+  assert(sd.transportIds['P:둔산'][0] === 'v1' && sd.transport['P:둔산'] === '가상봉사자', JSON.stringify(sd));
+  await p.context().close();
+});
+await check('수송 담당: 운전자 지정 시 ID 저장', async () => {
+  const p = await open({ email: 'bus@example.test', roles: ['transport'] }, '#/transport');
+  await p.locator('[data-act="editTransport"]').first().click();
+  await p.locator('.sheet input[list]').first().fill('가상봉사자');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  const sd = await p.evaluate(() => window.__fake.data.sundays[0]);
+  const k = Object.keys(sd.transport)[0];
+  assert(sd.transportIds[k][0] === 'v1', JSON.stringify(sd));
+  await p.context().close();
+});
+
+// ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
+await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => { window.__E2E = true; localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })); });
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForTimeout(300);
+  const data = {
+    events: [
+      { id: 'rv', title: '대전도집회', date: '2027-03-01', endDate: '2027-03-07', category: '총회·집회' },
+      { id: 'e1', title: '가상 행사', date: '2027-02-13', time: '14:00', category: '행사' },
+      { id: 'n1', title: '가상 공지', date: '2027-02-02', category: '공지' },
+    ],
+    sundays: [{ id: '2027-02-14', date: '2027-02-14', off: true, planned: true, note: '연합' }, { id: '2027-02-28', date: '2027-02-28', planned: true, fellowship: '회별교제 후 팀별교제' }],
+    courses: [{ id: 'c1', title: '가상수어', sessions: [{ no: 1, date: '2027-02-02', time: '19:00' }, { no: 2, date: '2027-02-09', time: '19:00', status: '취소' }, { no: 3, date: '2027-02-16', time: '19:00', status: '완료' }] }],
+    config: [{ id: 'weekly', key: 'weekly', value: [{ dow: 3, time: '19:00', title: '수요말씀' }, { dow: 4, time: '19:30', title: '봉사자 교제' }] }],
+  };
+  await p.evaluate((d) => { const f = window.__fake; for (const [c, rows] of Object.entries(d)) { f.data[c].push(...rows); f.emit(c); } }, data);
+  await p.waitForTimeout(200);
+  const norm = (xs) => xs.map((x) => `${x.time || ''}|${x.category}|${String(x.title).replace(/\s*\([^)]*\)/g, '').replace(/ ✓$/, '').trim()}`).sort();
+  const sc = makeSchedule(data);
+  const diffs = [];
+  for (let i = 0; i < 70; i++) {
+    const day = new Date(Date.UTC(2027, 1, 1 + i)).toISOString().slice(0, 10);
+    const app = norm(await p.evaluate((dd) => window.__dm.allOn(dd), day));
+    const bot = norm(sc.itemsOn(day));
+    if (JSON.stringify(app) !== JSON.stringify(bot)) diffs.push(`${day}\n   앱: ${app.join(' / ')}\n   알림: ${bot.join(' / ')}`);
+  }
+  assert(!diffs.length, `${diffs.length}일 다름\n` + diffs.slice(0, 3).join('\n'));
+  await ctx.close();
+});
+
+// ================= 4단계: PWA (T14) =================
+await check('T14: 앱 껍데기 캐시 — 같은 출처의 성공한 정적 응답만, 오류 응답 없음', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.reload(); await p.waitForTimeout(500);
+  await p.evaluate(() => fetch('js/nope.js').catch(() => {}));
+  await p.waitForTimeout(300);
+  const keys = await p.evaluate(async () => { const out = []; for (const n of await caches.keys()) { const c = await caches.open(n); for (const r of await c.keys()) out.push(new URL(r.url).pathname); } return out; });
+  assert(keys.some((k) => k.endsWith('/index.html')) && keys.some((k) => k.endsWith('/js/app.js')), keys.join());
+  assert(!keys.some((k) => k.includes('nope')), '오류 응답이 캐시됨');
+  assert(keys.every((k) => /\.(html|js|css|webmanifest|png|svg|ico|json)$/.test(k) || k.endsWith('/')), '정적 파일 아닌 것: ' + keys.join());
+  const names = await p.evaluate(() => caches.keys());
+  assert(names.length === 1, '이전 캐시가 남음: ' + names.join());
+  await ctx.close();
+});
+await check('T14: 오프라인 — 앱 껍데기는 열리고 연결 끊김 안내', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.reload(); await p.waitForTimeout(500);
+  await ctx.setOffline(true);
+  await p.reload(); await p.waitForTimeout(600);
+  assert(await visible(p, 'text=인터넷 연결이 끊겼습니다'), '오프라인 안내 없음');
+  assert(await visible(p, 'text=준비 상태'), '오프라인에서 앱이 안 열림');
+  await ctx.setOffline(false);
+  await p.waitForTimeout(300);
+  assert(!(await visible(p, 'text=인터넷 연결이 끊겼습니다')), '다시 연결됐는데 안내가 남음');
+  await ctx.close();
+});
+await check('T14: 새 버전 — 바로 바꾸지 않고 안내, 입력 중이면 확인 후 교체', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/attendance`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.click('[data-act="attToggle"][data-id="m1"]'); // 저장 안 된 변경
+  SW_SUFFIX = `\n// 새 버전 ${Date.now()}\n`;
+  await p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); });
+  await p.waitForSelector('#updateBtn', { timeout: 5000 });
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '안내만으로 화면이 바뀜');
+  await p.click('#updateBtn');
+  assert(await visible(p, '.ask-box >> text=저장하지 않은 출석'), '입력 보호 확인 없음');
+  await p.click('.ask-box [data-no]');
+  await p.waitForTimeout(300);
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '취소했는데 바뀜');
+  await p.click('#updateBtn');
+  await Promise.all([p.waitForEvent('load', { timeout: 5000 }), p.click('.ask-box [data-yes]')]);
+  SW_SUFFIX = '';
+  await ctx.close();
+});
+
+// ---- 5단계: 화면·접근성 ----
+await check('T15: PC 로그인 화면이 실제 가운데 (사이드바 여백 없음)', async () => {
+  const p = await open({ email: 'x@example.test', state: 'needLogin' }, '', { viewport: { width: 1440, height: 900 } });
+  const r = await p.evaluate(() => { const b = document.querySelector('.login').getBoundingClientRect(); return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, pl: getComputedStyle(document.body).paddingLeft }; });
+  assert(Math.abs(r.cx - 720) <= 2, `가로 중앙 아님 ${r.cx}`);
+  assert(Math.abs(r.cy - 450) <= 60, `세로 중앙 아님 ${r.cy}`);
+  assert(r.pl === '0px', `왼쪽 여백 ${r.pl}`);
+  assert(await visible(p, 'text=담당자에게 문의'), '지원 안내 없음');
+  await p.context().close();
+});
+await check('T15: 키보드 — Tab으로 카드에 가서 Enter로 열고, Esc로 닫으면 제자리로', async () => {
+  const p = await open(null, '#/settings', { viewport: { width: 1024, height: 768 } });
+  await p.click('[data-act="sampleData"]').catch(() => {});
+  await p.waitForTimeout(600);
+  await p.goto(`http://127.0.0.1:${localPort}/index.html#/home`);
+  await p.waitForTimeout(400);
+  const card = p.locator('.notice[data-act="editEvent"]').first();
+  assert(await card.getAttribute('tabindex') === '0' && await card.getAttribute('role') === 'button', '카드에 키보드 이동 불가');
+  await card.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('#modal:not([hidden]) form', { timeout: 2000 });
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(100);
+  assert(await p.evaluate(() => document.activeElement?.matches('.notice[data-act="editEvent"]')), '닫은 뒤 포커스가 제자리로 안 돌아옴');
+  const ring = await card.evaluate((el) => getComputedStyle(el).outlineStyle);
+  assert(ring !== 'none', '포커스 테두리 안 보임');
+  assert(!p.errors.length, p.errors.join(' / '));
+  await p.context().close();
+});
+await check('T15: 큰 글씨 모드 — 이 기기에서만 켜고 끔', async () => {
+  const p = await open(null, '#/settings');
+  const fs = () => p.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const before = await fs();
+  await p.click('[data-act="textSize"][data-v="large"]');
+  assert(await fs() > before + 1, '글씨가 안 커짐');
+  await p.reload(); await p.waitForTimeout(300);
+  assert(await fs() > before + 1, '다시 열면 원래대로');
+  await p.click('[data-act="textSize"][data-v="normal"]');
+  assert(await fs() === before, '보통으로 안 돌아옴');
+  await p.context().close();
+});
+await check('사진 일괄 등록 — 사진이 아닌 파일·빈 파일 안내', async () => {
+  const p = await open(null, '#/photos');
+  await p.setInputFiles('#bulkFile', [
+    { name: 'memo.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') },
+    { name: 'empty.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(0) },
+  ]);
+  await p.waitForSelector('.ask-box', { timeout: 2000 });
+  const t = await p.textContent('.ask-box');
+  assert(t.includes('2개 파일은 넣지 않습니다') && t.includes('memo.pdf') && t.includes('빈 파일'), t);
+  await p.click('.ask-box [data-yes]');
+  assert(await visible(p, 'text=넣을 사진이 없습니다'), '안내 없음');
+  await p.context().close();
+});
+
+await browser.close();
+fakeSrv.close(); localSrv.close();
+const fail = results.filter((r) => !r[1]).length;
+console.log(`\n${results.length - fail}/${results.length} 통과`);
+process.exit(fail ? 1 : 0);

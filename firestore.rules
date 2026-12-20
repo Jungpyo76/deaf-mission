@@ -1,16 +1,118 @@
 rules_version = '2';
-// 대구교회 농인선교부 관리 앱 - Firestore 보안 규칙
-// 'allowed' 컬렉션에 자기 이메일 문서가 있는 봉사자만 읽고 쓸 수 있습니다.
+// 대구교회 농인선교부 관리 앱 - Firestore 보안 규칙 (역할 기반)
+// - allowed/{소문자 이메일} 문서: { name, roles: [...], enabled }
+//   roles: admin(관리자) · ops(운영 담당) · attendance(출석) · transport(수송) · care(심방) · viewer(일반 열람)
+//   roles가 없는 예전 문서는 viewer로 취급합니다. enabled가 false면 모든 접근을 막습니다.
+// - 여기에 적히지 않은 경로는 모두 거부됩니다.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isVolunteer() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/allowed/$(request.auth.token.email.lower()));
+
+    // ---------- 공통 ----------
+    function email() {
+      return request.auth.token.email.lower();
+    }
+    function signedIn() {
+      return request.auth != null && request.auth.token.email != null && request.auth.token.email_verified == true;
+    }
+    function acct() {
+      return get(/databases/$(database)/documents/allowed/$(email())).data;
+    }
+    function active() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/allowed/$(email()))
+        && acct().get('enabled', true) == true;
+    }
+    function roles() {
+      return acct().get('roles', ['viewer']);
+    }
+    function hasAny(list) {
+      return active() && roles().hasAny(list);
+    }
+    function isAdmin() { return hasAny(['admin']); }
+    function canManage() { return hasAny(['admin', 'ops']); }
+    function onlyKeys(keys) {
+      return request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(keys);
     }
 
-    match /{document=**} {
-      allow read, write: if isVolunteer();
+    // ---------- 접근 허용 계정 ----------
+    match /allowed/{id} {
+      allow get: if signedIn() && (id == email() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && id == id.lower();
+      // 관리자는 다른 계정을 고칠 수 있지만, 자기 계정의 관리자 역할 제거·비활성은 못 함 (마지막 관리자 보호)
+      allow update: if isAdmin() && (id != email() || (
+        request.resource.data.get('roles', []).hasAny(['admin']) && request.resource.data.get('enabled', true) == true));
+      allow delete: if isAdmin() && id != email();
     }
+
+    // ---------- 성도 ----------
+    match /members/{id} {
+      allow read: if active();
+      allow create, update, delete: if canManage();
+    }
+
+    // ---------- 출석 ----------
+    match /attendance/{id} {
+      allow read: if hasAny(['admin', 'ops', 'attendance', 'care']);
+      // 출석 담당은 입력만. '삭제 표시(deleted: true)'는 관리자·운영 담당만 (휴지통 = 논리 삭제)
+      allow create: if hasAny(['admin', 'ops', 'attendance']) && request.resource.data.get('deleted', false) == false;
+      allow update: if canManage()
+        || (hasAny(['attendance']) && request.resource.data.get('deleted', false) == false);
+      allow delete: if canManage();
+    }
+
+    // ---------- 심방·상담 (민감 정보) ----------
+    match /visits/{id} {
+      allow read, create, update, delete: if hasAny(['admin', 'care']);
+    }
+
+    // ---------- 일정·주일·역할표·수어교육·설정·회의록 ----------
+    match /events/{id} {
+      allow read: if active();
+      allow create, update, delete: if canManage();
+    }
+    match /roles/{id} {
+      allow read: if active();
+      allow create, update, delete: if canManage();
+    }
+    match /courses/{id} {
+      allow read: if active();
+      allow create, update, delete: if canManage();
+    }
+    match /sundays/{id} {
+      allow read: if active();
+      allow create, update: if canManage()
+        || (hasAny(['transport']) && onlyKeys(['date', 'transport', 'transportIds', 'transportTimes', 'transportNote']));
+      allow delete: if canManage();
+    }
+    match /config/{key} {
+      allow read: if active();
+      allow create, update: if canManage() || (key == 'transport' && hasAny(['transport']));
+      allow delete: if canManage();
+    }
+    match /minutes/{id} {
+      allow read: if active();
+      allow create, delete: if canManage();
+      // 할 일 완료 체크는 누구나(활성 사용자), 나머지 내용은 운영 권한
+      allow update: if canManage() || (active() && onlyKeys(['todos', 'updatedAt']));
+    }
+
+    // ---------- 휴대폰 알림 기기 ----------
+    match /pushSubs/{token} {
+      allow get: if active() && resource.data.email == email();
+      allow create: if active() && request.resource.data.email == email();
+      allow update: if active() && resource.data.email == email() && request.resource.data.email == email();
+      allow delete: if signedIn() && resource.data.email == email();
+    }
+
+    // ---------- 변경 이력 ----------
+    match /audit/{id} {
+      allow read: if isAdmin();
+      allow create: if active() && request.resource.data.by == email() && request.resource.data.at == request.time
+        && request.resource.data.keys().hasOnly(['type', 'col', 'docId', 'fields', 'by', 'at'])
+        && request.resource.data.get('col', '') != 'pushSubs'; // 기기 토큰이 이력에 남지 않게
+    }
+
+    // notifyState 등 그 밖의 경로: 규칙 없음 = 거부 (알림 서버는 서비스 계정으로 규칙과 무관하게 동작)
   }
 }
