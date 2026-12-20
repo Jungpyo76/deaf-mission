@@ -1,0 +1,120 @@
+// 데이터 저장소: Firebase(Firestore) 또는 이 기기의 localStorage(체험 모드)
+import { firebaseConfig } from './firebase-config.js';
+
+export const mode = firebaseConfig && firebaseConfig.apiKey ? 'firebase' : 'local';
+
+const FB_VER = '10.12.2';
+let backend = null;
+
+export function newId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+/* ---------- 체험 모드 (localStorage) ---------- */
+function localBackend() {
+  const key = (c) => 'dm_' + c;
+  const subs = {};
+  const read = (c) => {
+    try { return JSON.parse(localStorage.getItem(key(c)) || '[]'); } catch { return []; }
+  };
+  const write = (c, arr) => {
+    localStorage.setItem(key(c), JSON.stringify(arr));
+    (subs[c] || []).forEach((f) => f(read(c)));
+  };
+  window.addEventListener('storage', (e) => {
+    if (!e.key?.startsWith('dm_')) return;
+    const c = e.key.slice(3);
+    (subs[c] || []).forEach((f) => f(read(c)));
+  });
+  return {
+    async init() { return { user: { email: '', name: '체험 모드' } }; },
+    subscribe(c, cb) {
+      (subs[c] ||= []).push(cb);
+      cb(read(c));
+      return () => { subs[c] = subs[c].filter((f) => f !== cb); };
+    },
+    async add(c, obj) {
+      const id = newId();
+      write(c, [...read(c), { ...obj, id, createdAt: Date.now() }]);
+      return id;
+    },
+    async set(c, id, obj) {
+      const arr = read(c).filter((x) => x.id !== id);
+      write(c, [...arr, { ...obj, id }]);
+    },
+    async update(c, id, patch) {
+      write(c, read(c).map((x) => (x.id === id ? { ...x, ...patch, id } : x)));
+    },
+    async remove(c, id) { write(c, read(c).filter((x) => x.id !== id)); },
+    async signIn() {},
+    async signOut() {},
+  };
+}
+
+/* ---------- Firebase 모드 ---------- */
+async function firebaseBackend() {
+  const base = `https://www.gstatic.com/firebasejs/${FB_VER}`;
+  const [{ initializeApp }, fa, fs] = await Promise.all([
+    import(`${base}/firebase-app.js`),
+    import(`${base}/firebase-auth.js`),
+    import(`${base}/firebase-firestore.js`),
+  ]);
+  const app = initializeApp(firebaseConfig);
+  const auth = fa.getAuth(app);
+  const db = fs.getFirestore(app);
+  const clean = (o) => {
+    const r = { ...o };
+    delete r.id;
+    Object.keys(r).forEach((k) => r[k] === undefined && delete r[k]);
+    return r;
+  };
+
+  return {
+    async init() {
+      const user = await new Promise((res) => {
+        const un = fa.onAuthStateChanged(auth, (u) => { un(); res(u); });
+      });
+      if (!user) return { needLogin: true };
+      const email = (user.email || '').toLowerCase();
+      try {
+        const snap = await fs.getDoc(fs.doc(db, 'allowed', email));
+        if (!snap.exists()) return { denied: true, user: { email } };
+      } catch {
+        return { denied: true, user: { email } };
+      }
+      return { user: { email, name: user.displayName || email } };
+    },
+    subscribe(c, cb) {
+      return fs.onSnapshot(fs.collection(db, c), (s) =>
+        cb(s.docs.map((d) => ({ ...d.data(), id: d.id }))));
+    },
+    async add(c, obj) {
+      const r = await fs.addDoc(fs.collection(db, c), { ...clean(obj), createdAt: Date.now() });
+      return r.id;
+    },
+    set: (c, id, obj) => fs.setDoc(fs.doc(db, c, id), clean(obj)),
+    update: (c, id, patch) => fs.updateDoc(fs.doc(db, c, id), clean(patch)),
+    remove: (c, id) => fs.deleteDoc(fs.doc(db, c, id)),
+    async signIn() {
+      await fa.signInWithPopup(auth, new fa.GoogleAuthProvider());
+      location.reload();
+    },
+    async signOut() {
+      await fa.signOut(auth);
+      location.reload();
+    },
+  };
+}
+
+export async function init() {
+  backend = mode === 'firebase' ? await firebaseBackend() : localBackend();
+  return backend.init();
+}
+export const subscribe = (...a) => backend.subscribe(...a);
+export const add = (...a) => backend.add(...a);
+export const set = (...a) => backend.set(...a);
+export const update = (...a) => backend.update(...a);
+export const remove = (...a) => backend.remove(...a);
+export const signIn = () => backend.signIn();
+export const signOut = () => backend.signOut();

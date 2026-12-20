@@ -1,0 +1,16 @@
+rules_version = '2';
+// 대구교회 농인선교부 관리 앱 - Firestore 보안 규칙
+// 'allowed' 컬렉션에 자기 이메일 문서가 있는 봉사자만 읽고 쓸 수 있습니다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isVolunteer() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowed/$(request.auth.token.email.lower()));
+    }
+
+    match /{document=**} {
+      allow read, write: if isVolunteer();
+    }
+  }
+}
