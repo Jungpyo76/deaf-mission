@@ -40,7 +40,12 @@ export async function add(c, o) { const id = newId(); data[c].push({ ...o, id })
 export async function set(c, id, o) { data[c] = data[c].filter((x) => x.id !== id); data[c].push({ ...o, id }); emit(c); }
 export async function update(c, id, p) { const x = data[c].find((y) => y.id === id); Object.assign(x, p); emit(c); }
 export async function remove(c, id) { data[c] = data[c].filter((x) => x.id !== id); emit(c); }
+let txCount = 0;
+let failNext = 0;
 export async function transaction(c, id, fn) {
+  txCount++;
+  await new Promise((r) => setTimeout(r, 150)); // 서버 왕복 흉내
+  if (failNext > 0) { failNext--; const e = new Error('unavailable'); e.code = 'unavailable'; throw e; }
   const cur = data[c].find((x) => x.id === id);
   const next = await fn(cur ? { ...cur } : null);
   if (next) await set(c, id, next);
@@ -52,4 +57,11 @@ export async function signIn() {}
 export async function signOut() { location.reload(); }
 export const pushToken = () => Promise.reject(new Error('테스트'));
 export const dropPushToken = () => {};
-window.__fake = { data, log, setSelf: (acct) => selfCb?.(acct) };
+window.__fake = {
+  data, log, setSelf: (acct) => selfCb?.(acct),
+  get txCount() { return txCount; }, failOnce() { failNext = 1; },
+  /** 다른 기기에서 바꾼 것처럼: 화면에는 알리지 않고 서버 값만 바꿈 */
+  patchSilently(c, id, patch) { const x = data[c].find((y) => y.id === id); if (x) Object.assign(x, patch); else data[c].push({ ...patch, id }); },
+  emit,
+};
+export async function recentAudit(n = 100) { return [...data.audit].reverse().slice(0, n).map((a) => ({ ...a, by: cfg.email, at: Date.now() })); }

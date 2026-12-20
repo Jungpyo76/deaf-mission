@@ -473,3 +473,15 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .bulkbar { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 64px); z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-top: 1px solid var(--bd); box-shadow: 0 -2px 8px rgba(0,0,0,.06); }
 .bulkbar span { flex: 1; }
 @media (min-width: 900px) { .bulkbar { left: var(--side); bottom: 0; } }
+.warn-text { color: var(--danger, #b3261e); }
+/* 백업 가져오기 미리보기 */
+.tablewrap { overflow-x: auto; margin: 8px 0; }
+table.simple { border-collapse: collapse; width: 100%; font-size: .9rem; }
+table.simple th, table.simple td { border-bottom: 1px solid #e3e8ee; padding: 6px 8px; text-align: center; white-space: nowrap; }
+table.simple td:first-child { text-align: left; }
+label.radio { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+fieldset.field { border: 0; padding: 0; margin: 8px 0; }
+label.radio input { width: auto; flex: none; margin: 0; min-height: 0; }
+label.radio { justify-content: flex-start; text-align: left; }
+.att-state:empty { display: none; }
+.att-state { margin-top: 4px; }

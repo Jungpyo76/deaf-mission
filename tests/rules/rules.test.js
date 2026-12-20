@@ -2,7 +2,8 @@
 import { test, before, after, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, serverTimestamp, runTransaction } from 'firebase/firestore';
+import { mergeAttendance } from '../../js/attendance.js';
 
 let env;
 const PROJECT = 'demo-deaf-mission';
@@ -169,6 +170,30 @@ test('변경 이력: 본인·서버시간으로만 생성, 수정·삭제 불가
   await assertFails(getDoc(doc(db, 'audit', 'a1')));
   await assertSucceeds(getDoc(doc(as('admin@test.dev'), 'audit', 'a1')));
   await assertFails(deleteDoc(doc(as('admin@test.dev'), 'audit', 'a1')));
+});
+test('출석 휴지통: 삭제 표시는 관리자·운영만, 출석 담당은 다시 입력(deleted:false)만', async () => {
+  await assertFails(updateDoc(doc(as('att@test.dev'), 'attendance', '2027-01-03_sun'), { deleted: true }));
+  await assertFails(setDoc(doc(as('att@test.dev'), 'attendance', '2027-01-17_sun'), { date: '2027-01-17', deleted: true }));
+  await assertSucceeds(updateDoc(doc(as('ops@test.dev'), 'attendance', '2027-01-03_sun'), { deleted: true }));
+  await assertSucceeds(updateDoc(doc(as('att@test.dev'), 'attendance', '2027-01-03_sun'), { deleted: false, present: ['m1'] }));
+});
+test('변경 이력: 정해진 항목 외(내용 복사 등) 거부', async () => {
+  await assertFails(setDoc(doc(as('att@test.dev'), 'audit', 'a9'), { by: 'att@test.dev', at: serverTimestamp(), type: 'x', col: 'members', docId: 'm1', fields: [], name: '이름' }));
+});
+test('T03·T04: 두 기기가 같은 세션에 동시에 처음 저장 → 문서 1개, 양쪽 체크 모두 반영', async () => {
+  const save = (email, present) => { const fdb = as(email); return runTransaction(fdb, async (tx) => {
+    const ref = doc(fdb, 'attendance', '2027-02-07_sun');
+    const snap = await tx.get(ref);
+    const r = mergeAttendance(snap.exists() ? snap.data() : null, null, { present, guests: 0, note: '' });
+    tx.set(ref, { date: '2027-02-07', service: '주일 말씀', serviceKey: 'sun', ...r.next });
+  }); };
+  await Promise.all([save('att@test.dev', ['m1', 'm2']), save('ops@test.dev', ['m3']), save('admin@test.dev', ['m2', 'm4'])]);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const all = await getDocs(query(collection(ctx.firestore(), 'attendance'), where('date', '==', '2027-02-07')));
+    if (all.size !== 1) throw new Error('문서 ' + all.size + '개');
+    const p = all.docs[0].data().present.sort().join();
+    if (p !== 'm1,m2,m3,m4') throw new Error('출석 ' + p);
+  });
 });
 test('알 수 없는 경로: 거부', async () => {
   await assertFails(setDoc(doc(as('admin@test.dev'), 'whatever', 'x'), { a: 1 }));

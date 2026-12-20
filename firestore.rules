@@ -54,7 +54,10 @@ service cloud.firestore {
     // ---------- 출석 ----------
     match /attendance/{id} {
       allow read: if hasAny(['admin', 'ops', 'attendance', 'care']);
-      allow create, update: if hasAny(['admin', 'ops', 'attendance']);
+      // 출석 담당은 입력만. '삭제 표시(deleted: true)'는 관리자·운영 담당만 (휴지통 = 논리 삭제)
+      allow create: if hasAny(['admin', 'ops', 'attendance']) && request.resource.data.get('deleted', false) == false;
+      allow update: if canManage()
+        || (hasAny(['attendance']) && request.resource.data.get('deleted', false) == false);
       allow delete: if canManage();
     }
 
@@ -105,7 +108,8 @@ service cloud.firestore {
     // ---------- 변경 이력 ----------
     match /audit/{id} {
       allow read: if isAdmin();
-      allow create: if active() && request.resource.data.by == email() && request.resource.data.at == request.time;
+      allow create: if active() && request.resource.data.by == email() && request.resource.data.at == request.time
+        && request.resource.data.keys().hasOnly(['type', 'col', 'docId', 'fields', 'by', 'at']);
     }
 
     // notifyState 등 그 밖의 경로: 규칙 없음 = 거부 (알림 서버는 서비스 계정으로 규칙과 무관하게 동작)

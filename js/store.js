@@ -61,6 +61,7 @@ function localBackend() {
       return next;
     },
     watchSelf() { return () => {}; },
+    async recentAudit(n) { return [...read('audit')].reverse().slice(0, n); },
     async audit(entry) {
       write('audit', [...read('audit').slice(-499), { ...entry, id: newId(), by: '체험 모드', at: Date.now() }]);
     },
@@ -128,6 +129,12 @@ async function firebaseBackend() {
     watchSelf(cb) {
       return fs.onSnapshot(fs.doc(db, 'allowed', email), (s) => cb(s.exists() ? s.data() : null), (e) => { if (e?.code === 'permission-denied') cb(null); });
     },
+    /** 최근 변경 이력 (관리자만 규칙상 읽기 가능) */
+    async recentAudit(n) {
+      const q = fs.query(fs.collection(db, 'audit'), fs.orderBy('at', 'desc'), fs.limit(n));
+      const s = await fs.getDocs(q);
+      return s.docs.map((d) => { const x = d.data(); return { ...x, id: d.id, at: x.at?.toMillis ? x.at.toMillis() : x.at }; });
+    },
     /** 변경 이력: 민감 내용 없이 종류·문서 ID·바뀐 항목 이름만. 실패해도 작업은 계속 */
     audit(entry) {
       return fs.addDoc(fs.collection(db, 'audit'), { ...entry, by: email, at: fs.serverTimestamp() }).catch(() => {});
@@ -184,6 +191,7 @@ export const remove = (...a) => backend.remove(...a);
 export const transaction = (...a) => backend.transaction(...a);
 export const watchSelf = (cb) => backend.watchSelf(cb);
 export const audit = (type, col, docId, fields = []) => backend.audit({ type, col, docId: String(docId || ''), fields });
+export const recentAudit = (n = 100) => backend.recentAudit(n);
 export const signIn = () => backend.signIn();
 export const signOut = () => backend.signOut();
 export const pushToken = () => (backend.pushToken ? backend.pushToken() : Promise.reject(new Error('체험 모드에서는 휴대폰 알림을 쓸 수 없습니다')));

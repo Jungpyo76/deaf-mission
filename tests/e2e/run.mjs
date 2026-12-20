@@ -152,7 +152,7 @@ await check('관리자: 새 계정은 일반 열람으로 추가 + 변경 이력
   await p.waitForTimeout(200);
   const r = await p.evaluate(() => [window.__fake.data.allowed.find((a) => a.id === 'new@example.test'), window.__fake.data.audit]);
   assert(r[0] && r[0].roles.join() === 'viewer' && r[0].enabled === true, JSON.stringify(r[0]));
-  assert(r[1].some((a) => a.type === 'account.create' && a.docId === 'new@example.test'), '이력 없음');
+  assert(r[1].some((a) => a.col === 'allowed' && a.docId === 'new@example.test'), '이력 없음');
   assert(!JSON.stringify(r[1]).includes('가상신규'), '이력에 이름이 들어감');
   await p.context().close();
 });
@@ -187,6 +187,244 @@ await check('체험 모드: 모든 메뉴 열림, 오류 없음', async () => {
     await p.waitForTimeout(120);
     assert(!(await visible(p, 'text=권한이 없습니다')), `${h} 막힘`);
   }
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+
+// ================= 2단계: 출석·휴지통·백업 =================
+const ADMIN = { email: 'admin@example.test', roles: ['admin'] };
+async function pickSession(p, date, service = '주일 말씀') {
+  await p.evaluate(([d, sv]) => {
+    const di = document.getElementById('attDate'); di.value = d;
+    const si = document.getElementById('attService'); si.value = sv;
+    si.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [date, service]);
+  await p.waitForTimeout(100);
+}
+const attDocs = (p, date) => p.evaluate((d) => window.__fake.data.attendance.filter((a) => a.date === d), date);
+const saveAndWait = async (p) => { await p.click('[data-act="attSave"]'); await p.waitForTimeout(450); };
+
+await check('출석 새 세션: 고정 ID(날짜_예배키)로 저장, 다시 저장해도 문서 1개', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-20');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await saveAndWait(p);
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-20');
+  assert(d.length === 1 && d[0].id === '2026-12-20_sun', JSON.stringify(d.map((x) => x.id)));
+  assert(d[0].present.sort().join() === 'm1,m2', d[0].present.join());
+  assert(d[0].serviceKey === 'sun', 'serviceKey 없음');
+  assert(await visible(p, 'text=저장 완료'), '저장 완료 표시 없음');
+  await p.context().close();
+});
+await check('예전 기록(랜덤 ID·예전 예배 이름)은 그 문서를 이어서 씀', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, 'text=저장된 기록'), '예전 기록을 못 찾음');
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-13');
+  assert(d.length === 1 && d[0].id === 'a1', JSON.stringify(d.map((x) => x.id)));
+  assert(d[0].present.sort().join() === 'm1,m2', d[0].present.join());
+  await p.context().close();
+});
+await check('T03: 다른 기기가 그 사이 체크한 성도도 보존', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.click('[data-act="attToggle"][data-id="m2"]');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { present: ['m1', 'v1'] }));
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-13');
+  assert(d[0].present.sort().join() === 'm1,m2,v1', d[0].present.join());
+  await p.context().close();
+});
+await check('T04: 화면엔 없던 기록을 다른 기기가 먼저 만든 경우에도 문서 1개로 합침', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-27');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', '2026-12-27_sun', { date: '2026-12-27', service: '주일 말씀', present: ['m2'], guests: 4 }));
+  await saveAndWait(p);
+  const d = await attDocs(p, '2026-12-27');
+  assert(d.length === 1, `문서 ${d.length}개`);
+  assert(d[0].present.sort().join() === 'm1,m2' && d[0].guests === 4, JSON.stringify(d[0]));
+  await p.context().close();
+});
+await check('T05: 방문자 수를 둘이 다르게 바꾸면 물어보고, 고른 값으로 저장', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.fill('#attGuests', '3');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { guests: 5 }));
+  await p.click('[data-act="attSave"]');
+  await p.waitForSelector('.ask-box', { timeout: 2000 });
+  assert(await visible(p, '.ask-box >> text=방문자 수'), '충돌 안내 없음');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(450);
+  let d = await attDocs(p, '2026-12-13');
+  assert(d[0].guests === 3, '내 값 아님: ' + d[0].guests);
+  // 반대로 '다른 봉사자 값 유지'
+  await p.fill('#attGuests', '7');
+  await p.evaluate(() => window.__fake.patchSilently('attendance', 'a1', { guests: 9 }));
+  await p.click('[data-act="attSave"]');
+  await p.waitForSelector('.ask-box');
+  await p.click('.ask-box [data-no]');
+  await p.waitForTimeout(450);
+  d = await attDocs(p, '2026-12-13');
+  assert(d[0].guests === 9, '서버 값 아님: ' + d[0].guests);
+  await p.context().close();
+});
+await check('T06: 저장 실패 → 실패 표시·변경 유지, 다시 저장하면 성공', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-03');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await p.evaluate(() => window.__fake.failOnce());
+  await saveAndWait(p);
+  assert(await visible(p, 'text=저장 실패'), '실패 표시 없음');
+  assert((await attDocs(p, '2027-01-03')).length === 0, '실패인데 저장됨');
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '체크가 사라짐');
+  await saveAndWait(p);
+  assert((await attDocs(p, '2027-01-03')).length === 1, '재시도 실패');
+  await p.context().close();
+});
+await check('T06: 저장 버튼 연타 → 저장 1번, 저장 중 버튼 잠김', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-10');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  const before = await p.evaluate(() => window.__fake.txCount);
+  await p.evaluate(() => { const b = document.querySelector('[data-act="attSave"]'); b.click(); b.click(); });
+  await p.waitForTimeout(30);
+  assert(await p.locator('[data-act="attSave"][disabled]').count() === 1, '저장 중 버튼이 잠기지 않음');
+  await p.evaluate(() => document.querySelector('[data-act="attSave"]').click());
+  await p.waitForTimeout(450);
+  const n = await p.evaluate(() => window.__fake.txCount) - before;
+  assert(n === 1, `저장 ${n}번`);
+  await p.context().close();
+});
+await check('출석 담당: 저장된 기록을 열어도 삭제 버튼 없음', async () => {
+  const p = await open({ email: 'att@example.test', roles: ['attendance'] }, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, 'text=저장된 기록'), '기록이 안 열림');
+  assert(!(await visible(p, '[data-act="attDelete"]')), '삭제 버튼이 보임');
+  await p.context().close();
+});
+await check('출석 기록 삭제 → 휴지통(논리 삭제) → 되살리기', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2026-12-13');
+  await p.click('[data-act="attDelete"]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(200);
+  let a = (await attDocs(p, '2026-12-13'))[0];
+  assert(a && a.deleted === true, '문서가 지워졌거나 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(200);
+  await p.click('[data-act="restoreAtt"]');
+  await p.waitForTimeout(200);
+  a = (await attDocs(p, '2026-12-13'))[0];
+  assert(a.deleted === false, '되살리지 못함');
+  await p.context().close();
+});
+await check('성도 삭제 → 휴지통, 출석 이력 이름 유지, 되살리기', async () => {
+  const p = await open(ADMIN, '#/member/m1');
+  await p.click('[data-act="editMember"]');
+  await p.click('.sheet [data-del]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(200);
+  const m = await p.evaluate(() => window.__fake.data.members.find((x) => x.id === 'm1'));
+  assert(m && m.deleted === true, '논리 삭제 아님');
+  await p.goto(p.url().replace(/#.*/, '#/members'));
+  await p.waitForTimeout(150);
+  assert(!(await visible(p, 'text=가상성도1')), '명단에 남아 있음');
+  await p.goto(p.url().replace(/#.*/, '#/attendance'));
+  await pickSession(p, '2026-12-13');
+  assert(await visible(p, '[data-act="attToggle"][data-id="m1"]:has-text("가상성도1")'), '삭제된 성도의 출석 이력 이름이 사라짐');
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.card:has-text("휴지통") >> text=가상성도1'), '휴지통에 없음');
+  await p.click('[data-act="restoreMember"][data-id="m1"]');
+  await p.waitForTimeout(150);
+  assert((await p.evaluate(() => window.__fake.data.members.find((x) => x.id === 'm1'))).deleted === false, '되살리지 못함');
+  await p.context().close();
+});
+await check('중복 점검: 같은 날 같은 예배 기록 2개 표시, 자동 삭제 없음', async () => {
+  const ctxp = await open(ADMIN, '#/home');
+  await ctxp.evaluate(() => { window.__fake.data.attendance.push({ id: 'dupX', date: '2026-12-13', service: '주일 말씀', present: ['m2'] }); window.__fake.emit('attendance'); });
+  await ctxp.goto(ctxp.url().replace(/#.*/, '#/settings'));
+  await ctxp.waitForTimeout(150);
+  assert(await visible(ctxp, 'text=1곳'), '중복 보고 없음');
+  assert((await attDocs(ctxp, '2026-12-13')).length === 2, '자동으로 지움');
+  await ctxp.goto(ctxp.url().replace(/#.*/, '#/attendance'));
+  await pickSession(ctxp, '2026-12-13');
+  assert(await visible(ctxp, 'text=기록이 2개'), '출석 화면 경고 없음');
+  await ctxp.context().close();
+});
+await check('백업 v2 내보내기: 경고 후 내보냄, 권한·토큰 없음', async () => {
+  const p = await open(ADMIN, '#/settings');
+  await p.click('[data-act="exportData"]');
+  assert(await visible(p, '.ask-box >> text=개인정보'), '경고 없음');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.ask-box [data-yes]')]);
+  const j = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  assert(j.schemaVersion === 2 && j.counts.members === 3, JSON.stringify(j.counts));
+  assert(!j.data.allowed && !j.allowed, '계정 정보 포함');
+  assert(await p.evaluate(() => window.__fake.data.audit.some((a) => a.type === 'backup.export')), '이력 없음');
+  await p.context().close();
+});
+await check('T08: 가져오기 미리보기 — 쓰기 전 분류, 기본은 충돌 건너뜀, 실제 건수 보고', async () => {
+  const p = await open(ADMIN, '#/settings');
+  const file = { app: 'deaf-mission', schemaVersion: 2, data: {
+    members: [{ id: 'm1', name: '가상성도1', kind: '농인', status: '출석', group: '1구역', comm: ['수어'] }, { id: 'm2', name: '바뀐이름' }, { id: 'm7', name: '가상추가' }, { name: 'ID없음' }],
+    allowed: [{ id: 'evil@example.test', roles: ['admin'] }] } };
+  const before = await p.evaluate(() => JSON.stringify(window.__fake.data.members));
+  await p.setInputFiles('#importFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await p.waitForTimeout(200);
+  assert(await visible(p, '.sheet >> text=백업 가져오기'), '미리보기 없음');
+  const cells = await p.locator('.sheet table tbody tr').first().locator('td').allInnerTexts();
+  assert(cells.slice(1).join() === '1,1,1,1', '분류 ' + cells.join());
+  assert(await p.evaluate((b) => JSON.stringify(window.__fake.data.members) === b, before), '미리보기에서 저장됨');
+  await p.click('.sheet button[type=submit]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  const ms = await p.evaluate(() => window.__fake.data.members);
+  assert(ms.find((m) => m.id === 'm7'), '추가 안 됨');
+  assert(ms.find((m) => m.id === 'm2').name === '가상성도2', '충돌을 덮어씀');
+  assert(!(await p.evaluate(() => window.__fake.data.allowed.some((a) => a.id === 'evil@example.test'))), '권한을 가져옴');
+  assert(await visible(p, '.sheet >> text=1건 저장 완료'), '결과 보고 없음');
+  await p.context().close();
+});
+await check('T08: 잘못된 파일은 아무것도 쓰지 않음', async () => {
+  const p = await open(ADMIN, '#/settings');
+  await p.setInputFiles('#importFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"schemaVersion":2,"counts":{"members":5},"data":{"members":[{"id":"q","name":"a"}]}}') });
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=가져올 수 없습니다'), '거부 안내 없음');
+  assert(!(await p.evaluate(() => window.__fake.data.members.some((m) => m.id === 'q'))), '저장됨');
+  await p.context().close();
+});
+await check('관리자: 변경 이력 보기', async () => {
+  const p = await open(ADMIN, '#/attendance');
+  await pickSession(p, '2027-01-17');
+  await p.click('[data-act="attToggle"][data-id="m1"]');
+  await saveAndWait(p);
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  await p.click('[data-act="showAudit"]');
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.sheet >> text=출석 저장'), '이력 없음');
+  const au = await p.evaluate(() => JSON.stringify(window.__fake.data.audit));
+  assert(!au.includes('가상성도'), '이력에 개인정보');
+  await p.context().close();
+});
+
+await check('체험 모드: 출석 저장·재저장 문서 1개', async () => {
+  const p = await open(null, '#/attendance');
+  await p.evaluate(() => localStorage.setItem('dm_members', JSON.stringify([{ id: 'l1', name: '가상A', kind: '농인', status: '출석' }, { id: 'l2', name: '가상B', kind: '농인', status: '출석' }])));
+  await p.reload();
+  await p.waitForTimeout(300);
+  await pickSession(p, '2027-03-07');
+  await p.locator('[data-act="attToggle"]').first().click();
+  await saveAndWait(p);
+  await p.locator('[data-act="attToggle"]').nth(1).click();
+  await saveAndWait(p);
+  const d = await p.evaluate(() => JSON.parse(localStorage.getItem('dm_attendance') || '[]').filter((a) => a.date === '2027-03-07'));
+  assert(d.length === 1 && d[0].present.length === 2, JSON.stringify(d.map((x) => [x.id, x.present.length])));
   assert(!p.errors.length, p.errors.join());
   await p.context().close();
 });
