@@ -16,7 +16,7 @@ const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 /** 예전 이름 → 새 이름 (예전 출석 기록도 새 이름으로 보임) */
 const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
-const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
+const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
 const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
 
@@ -1270,8 +1270,8 @@ function sundayForm(date) {
   const order = T.worshipOrder;
   const roleList = order.includes('통역') ? order : [...order, '통역'];
   const fields = [
-    { name: 'mode', label: '진행', type: 'select', options: ['평소대로', '특별 일정 (연합예배·야외예배 등)'] },
-    { name: 'meetNote', label: `${T.meetTime} ${T.meetTitle} 메모`, placeholder: '예: 성탄 행사 준비 점검' },
+    { name: 'mode', label: '진행', type: 'select', options: ['평소대로', '특별 일정'] },
+    { name: 'meetNote', label: `${T.meetTime} ${T.meetTitle} 메모`, placeholder: '예: 행사 준비 점검' },
   ];
   order.forEach((o, i) => {
     fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: names, placeholder: '이름 (여러 명은 쉼표로)' });
@@ -1288,7 +1288,7 @@ function sundayForm(date) {
     { name: 'note', label: '기타 메모', type: 'textarea', rows: 2 },
   );
   const values = {
-    mode: p.off ? '특별 일정 (연합예배·야외예배 등)' : '평소대로',
+    mode: p.off ? '특별 일정' : '평소대로',
     meetNote: p.meetNote, extras: p.extras, extraNote: p.extraNote,
     fellowship: p.fellowship, fellowshipNote: p.fellowshipNote, note: p.note,
     interp: personsFor(date, '통역'),
@@ -1632,7 +1632,7 @@ function minuteForm(mn, preset = {}) {
       { name: 'title', label: '제목', placeholder: '비우면 일정 이름으로' },
       { name: 'attendees', label: '참석자 (봉사자)', type: 'checks', options: vols },
       { name: 'guests', label: '그 밖의 참석자', placeholder: '예: 담임목사, 구역장 이상전' },
-      { name: 'agenda', label: '안건', type: 'textarea', rows: 3, placeholder: '1. 성탄 행사 준비\n2. 차량 배정' },
+      { name: 'agenda', label: '안건', type: 'textarea', rows: 3, placeholder: '1. 행사 준비\n2. 차량 배정' },
       { name: 'content', label: '회의 내용', type: 'textarea', rows: 5 },
       { name: 'decisions', label: '결정 사항', type: 'textarea', rows: 3 },
       { name: 'todos', label: '할 일 (한 줄에 하나: 할 일 / 담당자 / 기한)', type: 'textarea', rows: 3, placeholder: '현수막 주문 / 정정표 / 2027-01-10\n간식 준비 / 장현숙' },
@@ -1951,8 +1951,8 @@ async function sampleData(silent = false) {
   await store.add('roles', { date: s, role: '암송', person: '박믿음' });
   await store.add('roles', { date: s, role: '설교', person: '담임목사' });
   await store.add('roles', { date: s, role: '광고', person: '한평안' });
-  await store.set('sundays', s, { date: s, planned: true, details: { 찬송: '288장 예수를 나의 구주 삼고', 암송: '시편 23:1', 설교: '선한 목자 (요 10:11)' }, extras: ['환영회'], extraNote: '새가족 환영', meetNote: '성탄 행사 준비 점검' });
-  await store.add('events', { title: '성탄 감사 예배', category: '예배', date: `${new Date().getFullYear()}-12-25`, time: '11:00', place: '본당' });
+  await store.set('sundays', s, { date: s, planned: true, details: { 찬송: '288장 예수를 나의 구주 삼고', 암송: '시편 23:1', 설교: '선한 목자 (요 10:11)' }, extras: ['환영회'], extraNote: '새가족 환영', meetNote: '행사 준비 점검' });
+  await store.add('events', { title: '감사 예배', category: '예배', date: addDays(nextSunday(), 7), time: '11:00', place: '본당' });
   await store.add('events', { title: '농인 수련회', category: '행사', date: addDays(today(), 20), endDate: addDays(today(), 21), place: '경주' });
   await store.add('events', { title: '이번 주 수어 찬양 연습', category: '공지', date: today(), note: '예배 후 2층 소예배실에서 모입니다.' });
   await store.add('visits', { memberId: ids[2], date: addDays(today(), -3), kind: '심방', visitor: '담당 전도사', content: '어머니 병환으로 걱정이 많음', prayer: '어머니의 회복', followUp: '병원 방문 일정 잡기', done: false });
@@ -1967,8 +1967,8 @@ async function sampleData(silent = false) {
     const last = lastSunday();
     const vols = S.members.filter((m) => !isDeaf(m)).map((m) => m.name);
     await store.add('minutes', { date: last, eventId: `s-1-${last}`, eventTitle: '봉사자 모임', kind: '봉사자 모임', title: '봉사자 모임', attendees: vols, guests: '담당 전도사',
-      agenda: '1. 성탄 감사 예배 준비\n2. 차량 운행', content: '성탄 예배 통역은 2명이 번갈아 하기로 함. 수련회 장소 답사 필요.',
-      decisions: '성탄 예배 통역: 오다감 · 임섬김 교대', todos: [{ text: '수련회 장소 답사', who: '임섬김', due: addDays(today(), 7), done: false }, { text: '성탄 간식 주문', who: '오다감', due: '', done: true }], writer: '오다감' });
+      agenda: '1. 감사 예배 준비\n2. 차량 운행', content: '감사 예배 통역은 2명이 번갈아 하기로 함. 수련회 장소 답사 필요.',
+      decisions: '감사 예배 통역: 오다감 · 임섬김 교대', todos: [{ text: '수련회 장소 답사', who: '임섬김', due: addDays(today(), 7), done: false }, { text: '간식 주문', who: '오다감', due: '', done: true }], writer: '오다감' });
   }
   if (!silent) toast('예시 데이터를 넣었습니다');
 }
