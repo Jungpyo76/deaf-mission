@@ -721,7 +721,7 @@ const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAU
 const weeklyOn = (day) => revivalOn(day) ? [] : weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
   .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: REG, virtual: 'weekly' }));
 
-/** 주일 고정 일정 (봉사자 모임 · 말씀 예배 · 오후 교제) — 주일 순서 설정에서 만들어짐 */
+/** 주일 고정 일정 (봉사자 모임 · 주일 말씀 · 오후 교제) — 주일 순서 설정에서 만들어짐 */
 function sundayOn(day) {
   if (parse(day).getDay() !== 0) return [];
   const T = tpl();
@@ -1102,7 +1102,7 @@ function yearView() {
 const ALT = '구역·초청 격월';
 const DEFAULT_TPL = {
   meetTime: '10:00', meetTitle: '봉사자 모임',
-  worshipTime: '11:00', worshipTitle: '말씀 예배',
+  worshipTime: '11:00', worshipTitle: '주일 말씀',
   worshipOrder: ['찬송', '암송', '설교', '광고'],
   fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
   fellowshipTypes: ['전체교제', '회별교제 후 팀별교제', '팀별교제', '구역교제', '초청교제', '자유교제'],
@@ -1113,7 +1113,9 @@ const DEFAULT_TPL = {
 };
 const tpl = () => {
   const v = S.config.find((x) => x.key === 'sundayTemplate')?.value || {};
-  return { ...DEFAULT_TPL, ...v, rules: { ...DEFAULT_TPL.rules, ...(v.rules || {}) } };
+  const t = { ...DEFAULT_TPL, ...v, rules: { ...DEFAULT_TPL.rules, ...(v.rules || {}) } };
+  if (t.worshipTitle === '말씀 예배') t.worshipTitle = '주일 말씀'; // 예전 이름 → 새 이름
+  return t;
 };
 const weekOfMonth = (date) => Math.ceil(parse(date).getDate() / 7);
 const isLastSundayOfMonth = (date) => addDays(date, 7).slice(0, 7) !== date.slice(0, 7);
