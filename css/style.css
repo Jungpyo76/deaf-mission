@@ -310,7 +310,8 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .fchip.pick.on { background: var(--cc, var(--c)); border-color: var(--cc, var(--c)); color: #fff; }
 .fchip.pick.on .dot { background: #fff; }
 .catnote { margin: -4px 4px 8px; }
-@media (min-width: 900px) { .catf { flex-wrap: wrap; overflow: visible; } }
+.catf { flex-wrap: wrap; overflow: visible; }
+@media (max-width: 600px) { .catf .fchip { padding: 4px 10px; min-height: 34px; font-size: .82rem; } }
 .ytitle { color: var(--cc, var(--tx)); }
 .ytitle.cat-농인선교부 { font-weight: 700; }
 @media print { .filters { display: none; } }
@@ -410,3 +411,16 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
   body[data-page=sunday] main, body[data-page=transport] main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .members { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* 정기·수어교육 */
+.cat-수어교육 { --cc: #0f7c86; --cb: #dff3f4; }
+.cat-정기 { --cc: #6b7685; --cb: #f1f3f5; }
+.ev.cat-정기 { font-style: italic; }
+.course { display: block; color: var(--tx); }
+.prog-bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
+.prog-bar i { display: block; height: 100%; background: #0f7c86; }
+.sessions .sno { width: 30px; height: 30px; border-radius: 50%; background: #dff3f4; color: #0f7c86; display: grid; place-items: center; font-weight: 700; flex: none; }
+.sessions .st-완료 .sno { background: #0f7c86; color: #fff; }
+.sessions li.st-취소 { opacity: .5; text-decoration: line-through; }
+.sessions .date-badge { min-width: 70px; }
+@media (min-width: 900px) { body[data-page=edu] main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; } }

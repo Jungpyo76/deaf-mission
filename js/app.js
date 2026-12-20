@@ -13,13 +13,13 @@ const KINDS = ['농인', '봉사자'];
 const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
-const EVENT_CATS = ['농인선교부', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
-const SERVICES = ['주일예배', '오후예배', '수요예배', '금요기도회', '기타'];
+const EVENT_CATS = ['농인선교부', '수어교육', '정기', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
+const SERVICES = ['주일예배', '오후예배', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
-const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'config'];
+const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'config'];
 
 /* ================= 상태 ================= */
-const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], config: [], allowed: [] };
+const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], config: [], allowed: [] };
 let user = null;
 const ui = {
   memberSearch: '',
@@ -112,13 +112,14 @@ const VIEWS = {
   visits: ['심방·상담', viewVisits],
   attendance: ['출석', viewAttendance],
   stats: ['출석 통계', viewStats],
+  edu: ['수어교육', viewEdu],
   schedule: ['일정', viewSchedule],
   sunday: ['주일 순서', viewSunday],
   roles: ['역할표', viewRoles],
   transport: ['차량', viewTransport],
   settings: ['설정', viewSettings],
 };
-const NAV_OF = { zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -126,7 +127,10 @@ function render() {
   const [title, view] = VIEWS[page] || VIEWS.home;
   $title.textContent = title;
   document.body.dataset.page = VIEWS[page] ? page : 'home';
+  // 다시 그려도 가로로 밀어 둔 버튼 줄의 위치는 그대로
+  const keep = Object.fromEntries([...$main.querySelectorAll('.filters')].map((f) => [f.getAttribute('aria-label'), f.scrollLeft]));
   $main.innerHTML = (store.mode === 'local' && page === 'home' ? localBanner() : '') + view(...args.map(decodeURIComponent));
+  $main.querySelectorAll('.filters').forEach((f) => { const x = keep[f.getAttribute('aria-label')]; if (x) f.scrollLeft = x; });
   document.querySelectorAll('nav.tabs a').forEach((a) =>
     a.classList.toggle('on', a.dataset.page === (NAV_OF[page] || page) || (!VIEWS[page] && a.dataset.page === 'home')));
   afterRender(page);
@@ -263,7 +267,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$modal.
 function viewHome() {
   const t = today();
   const notices = S.events.filter((e) => e.category === '공지').sort(byDate).reverse().slice(0, 3);
-  const upcoming = S.events.filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t).sort(byDate).slice(0, 5);
+  const week = [0, 1, 2, 3, 4, 5, 6].flatMap((i) => weeklyOn(addDays(t, i)));
+  const upcoming = [...allEvents().filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t), ...week].sort(byDate).slice(0, 6);
   const sun = nextSunday();
   const lastAtt = [...S.attendance].sort(byDate).reverse()[0];
   const recentVisits = [...S.visits].sort(byDate).reverse().slice(0, 3);
@@ -654,6 +659,232 @@ function viewStats() {
     </section>`;
 }
 
+/* ================= 주중 고정 일정 ================= */
+const DEFAULT_WEEKLY = [
+  { dow: 3, time: '19:00', title: '수요말씀' },
+  { dow: 4, time: '', title: '봉사자 교제' },
+];
+const DOW = '일월화수목금토';
+const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAULT_WEEKLY;
+/** 그날의 주중 고정 일정 (달력 표시용 가상 일정) */
+const weeklyOn = (day) => weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
+  .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: '정기', virtual: 'weekly' }));
+
+function weeklyForm() {
+  const toText = (arr) => arr.map((w) => [DOW[w.dow], w.time, w.title].join(', ')).join('\n');
+  openForm({
+    title: '주중 고정 일정',
+    fields: [{ name: 'v', label: '한 줄에 하나: 요일, 시간, 이름 (예: 수, 19:00, 수요말씀)', type: 'textarea', rows: 5 }],
+    values: { v: toText(weeklyCfg()) },
+    onSubmit: ({ v }) => {
+      const value = v.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((a) => a[0] && DOW.includes(a[0][0]))
+        .map(([d, time = '', title = '']) => ({ dow: DOW.indexOf(d[0]), time, title: title || time }));
+      return store.set('config', 'weekly', { key: 'weekly', value });
+    },
+  });
+}
+
+/* ================= 수어교육 ================= */
+const TOPICS = {
+  8: ['지문자·지숫자와 수어의 기본', '인사와 자기소개', '가족과 사람 부르기', '숫자·날짜·시간', '교회 생활 수어 (예배·기도·찬양)', '감정과 일상 대화', '성경 이야기 수어', '찬양 수어와 종합 발표'],
+  16: ['수어와 농문화 이해', '지문자 (자음·모음)', '지숫자와 숫자 표현', '인사와 자기소개', '가족과 호칭', '날짜·요일·시간', '장소와 교통 (차량 안내)', '음식과 교제',
+    '감정 표현', '건강과 병원 동행', '교회 생활 수어 (예배 순서)', '기도 수어', '성경 인물', '성경 이야기 수어', '찬양 수어', '종합 복습과 발표'],
+};
+const SLOTS = [
+  { v: '수', label: '수요일 (수요말씀 직후)', dow: 3, t: 'wedTime' },
+  { v: '목', label: '목요일 (봉사자 교제)', dow: 4, t: 'thuTime' },
+  { v: '토', label: '토요일 (격주, 월 2회)', dow: 6, t: 'satTime' },
+];
+const AVOID = '대전도집회 기간 건너뛰기';
+
+const courseStatus = (s) => s.status || (s.done ? '완료' : '예정');
+const revivalOn = (day) => S.events.some((e) => /대전도집회/.test(e.title || '') && onDay(e, day));
+
+function parseSkip(text, year) {
+  return new Set(String(text || '').split(/[,\s]+/).filter(Boolean).map((t) => {
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(t)) { const [y, m, d] = t.split('-'); return `${y}-${pad(m)}-${pad(d)}`; }
+    const m = t.match(/^(\d{1,2})[/.](\d{1,2})$/);
+    return m ? `${year}-${pad(m[1])}-${pad(m[2])}` : '';
+  }).filter(Boolean));
+}
+
+/** 과정 설정에 따라 from 날짜부터 count개의 교육 날짜 만들기 */
+function genDates(c, count, from) {
+  const out = [];
+  const skip = parseSkip(c.skip, (c.start || from).slice(0, 4));
+  const satW = c.satWeeks === '2·4째 주' ? [2, 4] : [1, 3];
+  const avoid = (c.avoid || []).includes(AVOID);
+  let d = from;
+  for (let guard = 0; out.length < count && guard < 1000; guard++, d = addDays(d, 1)) {
+    const dow = parse(d).getDay();
+    const slot = SLOTS.find((s) => s.dow === dow && (c.slots || []).includes(s.v));
+    if (!slot) continue;
+    if (slot.v === '토' && !satW.includes(weekOfMonth(d))) continue;
+    if (skip.has(d) || (avoid && revivalOn(d))) continue;
+    out.push({ date: d, time: c[slot.t] || '' });
+  }
+  return out;
+}
+
+/** 완료되지 않은 회기의 날짜를 다시 잡기 (완료·취소 회기는 그대로) */
+function reschedule(c, sessions) {
+  const fixed = sessions.filter((s) => courseStatus(s) !== '예정');
+  const lastFixed = fixed.map((s) => s.date).sort().pop();
+  const from = [c.start, lastFixed ? addDays(lastFixed, 1) : ''].sort().pop() || today();
+  const todo = sessions.filter((s) => courseStatus(s) === '예정');
+  const dates = genDates(c, todo.length, from);
+  todo.forEach((s, i) => { s.date = dates[i]?.date || ''; s.time = dates[i]?.time || ''; });
+  return sessions;
+}
+
+/** 달력에 보일 수어교육 회기 (가상 일정) */
+const courseEvents = () => S.courses.flatMap((c) => (c.sessions || [])
+  .filter((s) => s.date && courseStatus(s) !== '취소')
+  .map((s) => ({
+    id: `c-${c.id}-${s.no}`, courseId: c.id, virtual: 'course', category: '수어교육', date: s.date, time: s.time,
+    title: `${c.title} ${s.no}회기${courseStatus(s) === '완료' ? ' ✓' : ''}`, note: s.topic, place: c.place,
+  })));
+
+function courseForm(c) {
+  openForm({
+    title: c ? '수어교육 과정 수정' : '수어교육 과정 만들기',
+    fields: [
+      { name: 'title', label: '과정 이름', required: true },
+      { name: 'total', label: '회기 수', type: 'select', options: [{ value: '8', label: '8회기' }, { value: '16', label: '16회기' }] },
+      { name: 'start', label: '시작일', type: 'date', required: true },
+      { name: 'target', label: '대상', placeholder: '예: 봉사자, 농인 가족, 새가족' },
+      { name: 'slots', label: '교육 요일', type: 'checks', options: SLOTS.map((s) => s.v) },
+      { name: 'satWeeks', label: '토요일 격주', type: 'select', options: ['1·3째 주', '2·4째 주'] },
+      { name: 'wedTime', label: '수요일 시간 (수요말씀 직후)', type: 'time' },
+      { name: 'thuTime', label: '목요일 시간 (봉사자 교제)', type: 'time' },
+      { name: 'satTime', label: '토요일 시간', type: 'time' },
+      { name: 'instructor', label: '강사', placeholder: '예: 통역 봉사자' },
+      { name: 'place', label: '장소' },
+      { name: 'avoid', label: '건너뛰기', type: 'checks', options: [AVOID] },
+      { name: 'skip', label: '쉬는 날 (쉼표로 구분, 예: 4/15, 5/6)' },
+      { name: 'note', label: '메모', type: 'textarea', rows: 2 },
+    ],
+    values: c ? { ...c, total: String(c.total) } : {
+      total: '8', start: today(), slots: ['수', '목', '토'], satWeeks: '1·3째 주',
+      wedTime: '20:30', thuTime: '19:30', satTime: '14:00', avoid: [AVOID], target: '봉사자',
+    },
+    onSubmit: async (d) => {
+      if (!d.slots.length) throw new Error('교육 요일을 하나 이상 고르세요');
+      const total = Number(d.total);
+      let sessions = c ? (c.sessions || []).map((s) => ({ ...s })) : [];
+      // 회기 수 맞추기
+      if (sessions.length > total) sessions = sessions.slice(0, total);
+      for (let i = sessions.length; i < total; i++) {
+        sessions.push({ no: i + 1, topic: TOPICS[total]?.[i] || '', status: '예정', present: [], note: '' });
+      }
+      if (!c) sessions.forEach((s, i) => { s.topic = TOPICS[total][i]; });
+      const next = { ...d, total, sessions: reschedule({ ...c, ...d }, sessions), learners: c?.learners || [] };
+      if (c) await store.update('courses', c.id, next);
+      else {
+        const id = await store.add('courses', next);
+        location.hash = `#/edu/${id}`;
+      }
+    },
+    onDelete: c ? async () => { await store.remove('courses', c.id); location.hash = '#/edu'; } : null,
+  });
+}
+
+function eduSeg() {
+  return `<div class="seg">
+    <button data-act="schedView" data-v="month">월별</button>
+    <button data-act="schedView" data-v="year">연간</button>
+    <a href="#/edu" class="on">수어교육</a>
+  </div>`;
+}
+
+function viewEdu(id) {
+  if (id) return viewCourse(id);
+  const list = [...S.courses].sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  return `
+    ${eduSeg()}
+    <section class="card wide edu-intro">
+      <h2>🤟 수어교육</h2>
+      <p class="small">8회기 또는 16회기 과정을 만들면 고른 요일(수요말씀 직후 · 목요일 봉사자 교제 · 토요일 격주)에 맞춰 날짜가 자동으로 잡히고, 달력에도 표시됩니다.</p>
+      <button class="primary" data-act="addCourse">＋ 교육 과정 만들기</button>
+    </section>
+    ${list.map((c) => {
+      const ss = c.sessions || [];
+      const done = ss.filter((s) => courseStatus(s) === '완료').length;
+      const next = ss.filter((s) => courseStatus(s) === '예정' && s.date >= today()).sort(byDate)[0];
+      return `<a href="#/edu/${c.id}" class="card course">
+        <div class="card-head"><h2>${esc(c.title)}</h2>${chip(`${c.total}회기`, 'cat-수어교육')}</div>
+        <div class="small muted">${esc([c.target, c.instructor && `강사 ${c.instructor}`, (c.slots || []).join('·')].filter(Boolean).join(' · '))}</div>
+        <div class="prog-bar"><i style="width:${ss.length ? (done / ss.length) * 100 : 0}%"></i></div>
+        <div class="small">${done}/${ss.length}회기 완료 ${next ? `· 다음 <b>${fmt(next.date)} ${esc(next.time || '')}</b> ${esc(next.topic || '')}` : ''}</div>
+      </a>`;
+    }).join('') || ''}`;
+}
+
+function viewCourse(id) {
+  const c = S.courses.find((x) => x.id === id);
+  if (!c) return `${eduSeg()}${empty('과정을 찾을 수 없습니다')}`;
+  const ss = c.sessions || [];
+  const learners = (c.learners || []).map(memberById).filter(Boolean);
+  const doneS = ss.filter((s) => courseStatus(s) === '완료');
+  const rate = (mid) => doneS.filter((s) => (s.present || []).includes(mid)).length;
+  return `
+    ${eduSeg()}
+    <a href="#/edu" class="back">← 과정 목록</a>
+    <h1 class="print-only">${esc(c.title)} (${c.total}회기)</h1>
+    <section class="card">
+      <div class="card-head"><h2>${esc(c.title)}</h2>
+        <span><button class="ghost small" data-act="editCourse" data-id="${id}">수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
+      <div class="kv"><span>회기</span><b>${c.total}회기 · ${doneS.length}회 완료</b></div>
+      <div class="kv"><span>요일</span><b>${esc((c.slots || []).map((v) => SLOTS.find((s) => s.v === v)?.label).join(', '))}${(c.slots || []).includes('토') ? ` · 토요일 ${esc(c.satWeeks || '1·3째 주')}` : ''}</b></div>
+      ${c.target ? `<div class="kv"><span>대상</span><b>${esc(c.target)}</b></div>` : ''}
+      ${c.instructor ? `<div class="kv"><span>강사</span><b>${esc(c.instructor)}</b></div>` : ''}
+      ${c.place ? `<div class="kv"><span>장소</span><b>${esc(c.place)}</b></div>` : ''}
+      <div class="prog-bar"><i style="width:${ss.length ? (doneS.length / ss.length) * 100 : 0}%"></i></div>
+      ${c.note ? `<div class="note small">${esc(c.note)}</div>` : ''}
+      <div class="row gap wrap" style="margin-top:10px"><button class="ghost small" data-act="reschedCourse" data-id="${id}">📅 남은 회기 날짜 다시 잡기</button></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>수강생 ${learners.length}명</h2><button class="ghost small" data-act="courseLearners" data-id="${id}">선택</button></div>
+      ${learners.length ? `<ul class="list">${learners.sort(byName).map((m) => `<li class="row"><a href="#/member/${m.id}" class="grow">${esc(m.name)}</a>
+        <span class="small muted">${rate(m.id)}/${doneS.length}회 출석</span></li>`).join('')}</ul>` : empty('수강생을 선택하세요')}
+    </section>
+    <section class="card wide">
+      <h2>회기별 일정</h2>
+      <ul class="list sessions">${ss.map((s, i) => {
+        const st = courseStatus(s);
+        return `<li class="row tap st-${st}" data-act="editSession" data-id="${id}" data-i="${i}">
+          <div class="sno">${s.no}</div>
+          <div class="date-badge">${s.date ? `${fmt(s.date)}<br><span class="muted">${esc(s.time || '')}</span>` : '<span class="miss">날짜 없음</span>'}</div>
+          <div class="grow"><b>${esc(s.topic || '-')}</b>${s.note ? `<div class="small muted">${esc(s.note)}</div>` : ''}</div>
+          <div class="small">${st === '완료' ? chip(`완료 · ${(s.present || []).length}명`, 'ok') : st === '취소' ? chip('취소', 'st-기타') : s.date && s.date < today() ? chip('기록 필요', 'new') : ''}</div>
+        </li>`;
+      }).join('')}</ul>
+      <p class="small muted">회기를 누르면 주제·날짜·출석을 적을 수 있습니다. 취소한 회기는 달력에서 빠집니다.</p>
+    </section>`;
+}
+
+function sessionForm(c, i) {
+  const s = c.sessions[i];
+  const learners = (c.learners || []).map(memberById).filter(Boolean).sort(byName);
+  openForm({
+    title: `${c.title} ${s.no}회기`,
+    fields: [
+      { name: 'topic', label: '주제' },
+      { name: 'status', label: '상태', type: 'select', options: ['예정', '완료', '취소'] },
+      { name: 'date', label: '날짜', type: 'date' },
+      { name: 'time', label: '시간', type: 'time' },
+      ...(learners.length ? [{ name: 'present', label: '출석한 수강생', type: 'checks', options: learners.map((m) => m.name) }] : []),
+      { name: 'note', label: '메모 (배운 단어, 과제 등)', type: 'textarea', rows: 3 },
+    ],
+    values: { ...s, status: courseStatus(s), present: (s.present || []).map((mid) => memberById(mid)?.name).filter(Boolean) },
+    onSubmit: (d) => {
+      const sessions = c.sessions.map((x) => ({ ...x }));
+      const present = (d.present || []).map((n) => learners.find((m) => m.name === n)?.id).filter(Boolean);
+      sessions[i] = { ...s, ...d, present, done: d.status === '완료' };
+      return store.update('courses', c.id, { sessions });
+    },
+  });
+}
 /* ================= 일정 ================= */
 function eventLi(e) {
   const range = e.endDate && e.endDate > e.date ? `${fmt(e.date)}~${fmt(e.endDate)}` : fmt(e.date);
@@ -686,13 +917,18 @@ function eventForm(e, preset = {}) {
 }
 
 const catKey = (c) => (c || '기타').replace(/[^가-힣a-z0-9]/gi, '');
-const schedEvents = () => (ui.sched.only.size ? S.events.filter((e) => ui.sched.only.has(e.category || '기타')) : S.events);
+const allEvents = () => [...S.events, ...courseEvents()];
+const catOn = (c) => !ui.sched.only.size || ui.sched.only.has(c || '기타');
+const schedEvents = () => allEvents().filter((e) => catOn(e.category));
+/** 그날 일정 + 주중 고정 일정 */
+const dayEvents = (day) => [...(catOn('정기') ? weeklyOn(day) : []), ...schedEvents().filter((e) => onDay(e, day))].sort(byDate);
 
 function catFilter() {
-  const cats = EVENT_CATS.filter((c) => S.events.some((e) => (e.category || '기타') === c));
+  const evs = allEvents();
+  const cats = EVENT_CATS.filter((c) => (c === '정기' ? weeklyCfg().length : evs.some((e) => (e.category || '기타') === c)));
   if (cats.length < 2) return '';
   const only = ui.sched.only;
-  const n = (c) => S.events.filter((e) => (e.category || '기타') === c).length;
+  const n = (c) => (c === '정기' ? '매주' : evs.filter((e) => (e.category || '기타') === c).length);
   return `<div class="filters catf" role="group" aria-label="분류 골라 보기">
     <button class="fchip ${only.size ? '' : 'on'}" data-act="catAll" aria-pressed="${!only.size}">전체</button>
     ${cats.map((c) => `<button class="fchip pick cat-${catKey(c)} ${only.has(c) ? 'on' : ''}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${only.has(c)}"><i class="dot"></i>${esc(c)} <span class="cnt">${n(c)}</span></button>`).join('')}
@@ -706,6 +942,7 @@ function viewSchedule() {
     <div class="seg">
       <button class="${s.view === 'month' ? 'on' : ''}" data-act="schedView" data-v="month">월별</button>
       <button class="${s.view === 'year' ? 'on' : ''}" data-act="schedView" data-v="year">연간</button>
+      <a href="#/edu">수어교육</a>
     </div>
     ${catFilter()}
     ${s.view === 'month' ? monthView() : yearView()}
@@ -722,7 +959,7 @@ function monthView() {
   for (let i = 0; i < lead; i++) cells.push('<div class="cell blank"></div>');
   for (let d = 1; d <= days; d++) {
     const day = `${y}-${pad(m)}-${pad(d)}`;
-    const evs = schedEvents().filter((e) => onDay(e, day)).sort(byDate);
+    const evs = dayEvents(day);
     const hasRole = S.roles.some((r) => r.date === day);
     const dow = (lead + d - 1) % 7;
     cells.push(`<button class="cell ${day === t ? 'today' : ''} ${day === sel ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" data-act="pickDay" data-date="${day}">
@@ -732,7 +969,7 @@ function monthView() {
       ${hasRole ? '<span class="rdot" title="역할 배정"></span>' : ''}
     </button>`);
   }
-  const selEvents = schedEvents().filter((e) => onDay(e, sel)).sort(byDate);
+  const selEvents = dayEvents(sel);
   const selRoles = S.roles.filter((r) => r.date === sel);
   const inMonth = schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`).sort(byDate);
   return `
@@ -1274,6 +1511,12 @@ function viewSettings() {
     </section>
 
     <section class="card">
+      <h2>주중 고정 일정</h2>
+      <div class="small">${weeklyCfg().map((w) => `${DOW[w.dow]}요일 ${esc(w.time || '')} ${esc(w.title)}`).join('<br>') || '없음'}</div>
+      <button class="ghost small" data-act="editWeekly">수정</button>
+    </section>
+
+    <section class="card">
       <h2>차량 지점</h2>
       ${transportSummary()}
       <button class="ghost small" data-act="editTransportCfg">수정</button>
@@ -1374,6 +1617,13 @@ async function sampleData(silent = false) {
   await store.add('events', { title: '농인 수련회', category: '행사', date: addDays(today(), 20), endDate: addDays(today(), 21), place: '경주' });
   await store.add('events', { title: '이번 주 수어 찬양 연습', category: '공지', date: today(), note: '예배 후 2층 소예배실에서 모입니다.' });
   await store.add('visits', { memberId: ids[2], date: addDays(today(), -3), kind: '심방', visitor: '담당 전도사', content: '어머니 병환으로 걱정이 많음', prayer: '어머니의 회복', followUp: '병원 방문 일정 잡기', done: false });
+  {
+    const vols = S.members.filter((m) => !isDeaf(m)).map((m) => m.id);
+    const c = { title: '봉사자 수어교육 (예시)', total: 8, start: addDays(today(), 1), slots: ['수', '목', '토'], satWeeks: '1·3째 주',
+      wedTime: '20:30', thuTime: '19:30', satTime: '14:00', avoid: [AVOID], target: '봉사자', instructor: '오다감', place: '소예배실', learners: vols };
+    const sessions = TOPICS[8].map((topic, i) => ({ no: i + 1, topic, status: '예정', present: [], note: '' }));
+    await store.add('courses', { ...c, sessions: reschedule(c, sessions) });
+  }
   if (!silent) toast('예시 데이터를 넣었습니다');
 }
 
@@ -1480,8 +1730,33 @@ const ACTIONS = {
     toast('지웠습니다');
   },
   addNotice: () => eventForm(null, { category: '공지', date: today() }),
-  editEvent: (el) => eventForm(S.events.find((e) => e.id === el.dataset.id)),
-  schedView: (el) => { ui.sched.view = el.dataset.v; render(); },
+  editEvent: (el) => {
+    const id = el.dataset.id;
+    if (id.startsWith('w-')) return weeklyForm();
+    if (id.startsWith('c-')) { location.hash = `#/edu/${id.split('-')[1]}`; return; }
+    eventForm(S.events.find((e) => e.id === id));
+  },
+  addCourse: () => courseForm(),
+  editCourse: (el) => courseForm(S.courses.find((c) => c.id === el.dataset.id)),
+  editSession: (el) => sessionForm(S.courses.find((c) => c.id === el.dataset.id), Number(el.dataset.i)),
+  reschedCourse: async (el) => {
+    const c = S.courses.find((x) => x.id === el.dataset.id);
+    if (!await ask('완료·취소하지 않은 회기의 날짜를 설정(요일·쉬는 날·대전도집회 기간)에 맞춰 다시 잡을까요?')) return;
+    await store.update('courses', c.id, { sessions: reschedule(c, (c.sessions || []).map((s) => ({ ...s }))) });
+    toast('날짜를 다시 잡았습니다');
+  },
+  courseLearners: (el) => {
+    const c = S.courses.find((x) => x.id === el.dataset.id);
+    const ms = [...S.members].sort((a, b) => (isDeaf(a) ? 1 : 0) - (isDeaf(b) ? 1 : 0) || byName(a, b));
+    openForm({
+      title: '수강생 선택',
+      fields: [{ name: 'l', label: '수강생 (봉사자 먼저)', type: 'checks', options: ms.map((m) => m.name) }],
+      values: { l: (c.learners || []).map((mid) => memberById(mid)?.name).filter(Boolean) },
+      onSubmit: ({ l }) => store.update('courses', c.id, { learners: l.map((n) => ms.find((m) => m.name === n)?.id).filter(Boolean) }),
+    });
+  },
+  editWeekly: () => weeklyForm(),
+  schedView: (el) => { ui.sched.view = el.dataset.v; if (!location.hash.startsWith('#/schedule')) location.hash = '#/schedule'; else render(); },
   schedMonth: (el) => {
     const s = ui.sched;
     const d = new Date(s.y, s.m - 1 + Number(el.dataset.d), 1);
