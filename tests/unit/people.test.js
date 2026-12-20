@@ -27,7 +27,7 @@ test('개명: ID가 있으면 현재 이름으로 표시', () => {
   assert.deepEqual(displayNames(['옛이름', '외부'], ['a', null], M), ['가상갑', '외부']);
 });
 
-test('내 업무: ID 우선, ID 없을 때만 이름', () => {
+test('내 할 일: ID 우선, ID 없을 때만 이름', () => {
   const me = { id: 'b', name: '가상을' };
   assert.equal(isMine(['가상을'], ['c'], me), false, '동명이인의 다른 사람');
   assert.equal(isMine(['가상을'], ['b'], me), true);

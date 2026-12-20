@@ -516,7 +516,7 @@ function sundayReadiness(date) {
   return readiness({ off: p.off, order: T.worshipOrder, persons, entries: roleEntries(date), transport, todos: openTodos(), today: today() });
 }
 
-/** 나의 업무: 앞으로 4주 역할·운전, 내 회의 할 일 (계정에 성도 명단 연결 필요) */
+/** 나의 할 일: 앞으로 4주 역할·운전, 내 회의 할 일 (계정에 성도 명단 연결 필요) */
 function myWork() {
   const m = me();
   if (!m) return null;
@@ -569,11 +569,11 @@ function viewHome() {
     </section>
 
     ${mine ? `<section class="card">
-      <div class="card-head"><h2>🙋 나의 업무 <span class="muted small">앞으로 4주</span></h2></div>
+      <div class="card-head"><h2>🙋 나의 할 일 <span class="muted small">앞으로 4주</span></h2></div>
       ${mine.items.length || mine.todos.length ? `<ul class="list">
         ${mine.items.map((x) => `<li class="row"><div class="date-badge">${fmt(x.date)}</div><div class="grow">${esc(x.text)}</div><a class="more" href="${x.link}">보기</a></li>`).join('')}
         ${mine.todos.map((x) => todoLi(x, true)).join('')}</ul>` : '<p class="small muted">맡은 역할·운전·할 일이 없습니다.</p>'}
-    </section>` : store.mode === 'firebase' ? `<p class="small muted center">계정이 성도 명단과 연결되면 '나의 업무'가 여기에 표시됩니다 (관리자에게 요청).</p>` : ''}
+    </section>` : store.mode === 'firebase' ? `<p class="small muted center">계정이 성도 명단과 연결되면 '나의 할 일'가 여기에 표시됩니다 (관리자에게 요청).</p>` : ''}
 
     <section class="card">
       <div class="card-head"><h2>📢 공지</h2><a href="#/schedule" class="more">전체</a></div>
@@ -2317,7 +2317,7 @@ function accountsCard() {
   const admins = list.filter((a) => isEnabled(a) && rolesOf(a).includes('admin')).length;
   return `<section class="card">
       <h2>봉사자 계정·권한</h2>
-      <p class="muted small">여기 등록된 Google 계정만 앱에 들어올 수 있습니다. 새 계정은 <b>일반 열람</b>으로 시작하며, 필요한 업무 권한만 더해 주세요.
+      <p class="muted small">여기 등록된 Google 계정만 앱에 들어올 수 있습니다. 새 계정은 <b>일반 열람</b>으로 시작하며, 필요한 권한만 더해 주세요.
         활성 관리자는 최소 1명이 남아야 합니다 (현재 ${admins}명).</p>
       <ul class="list">${list.map((a) => `
         <li class="row ${isEnabled(a) ? '' : 'off'}"><div class="grow">
@@ -2343,10 +2343,10 @@ function accountForm(acct) {
     title: '계정 권한',
     fields: [
       { name: 'name', label: '이름' },
-      { name: 'roles', label: '업무 권한 (여러 개 가능)', type: 'checks', options: ROLES.map((r) => ({ value: r.key, label: r.label })),
+      { name: 'roles', label: '권한 (여러 개 가능)', type: 'checks', options: ROLES.map((r) => ({ value: r.key, label: r.label })),
         help: '관리자·심방 담당은 민감 정보를 볼 수 있습니다. 꼭 필요한 사람에게만 주세요.' },
       { name: 'enabled', label: '사용 상태', type: 'select', options: [{ value: 'on', label: '사용' }, { value: 'off', label: '중지 (로그인해도 들어올 수 없음)' }] },
-      { name: 'memberId', label: '성도 명단의 본인 (홈 \'나의 업무\'에 사용)', type: 'select',
+      { name: 'memberId', label: '성도 명단의 본인 (홈 \'나의 할 일\'에 사용)', type: 'select',
         options: [{ value: '', label: '연결 안 함' }, ...[...S.members].sort(byName).map((m) => ({ value: m.id, label: labelOf(m, S.members) }))] },
     ],
     values: { name: acct.name || '', roles: rolesOf(acct), enabled: isEnabled(acct) ? 'on' : 'off', memberId: acct.memberId || '' },
