@@ -665,6 +665,61 @@ await check('T14: 새 버전 — 바로 바꾸지 않고 안내, 입력 중이�
   await ctx.close();
 });
 
+// ---- 5단계: 화면·접근성 ----
+await check('T15: PC 로그인 화면이 실제 가운데 (사이드바 여백 없음)', async () => {
+  const p = await open({ email: 'x@example.test', state: 'needLogin' }, '', { viewport: { width: 1440, height: 900 } });
+  const r = await p.evaluate(() => { const b = document.querySelector('.login').getBoundingClientRect(); return { cx: b.left + b.width / 2, cy: b.top + b.height / 2, pl: getComputedStyle(document.body).paddingLeft }; });
+  assert(Math.abs(r.cx - 720) <= 2, `가로 중앙 아님 ${r.cx}`);
+  assert(Math.abs(r.cy - 450) <= 60, `세로 중앙 아님 ${r.cy}`);
+  assert(r.pl === '0px', `왼쪽 여백 ${r.pl}`);
+  assert(await visible(p, 'text=담당자에게 문의'), '지원 안내 없음');
+  await p.context().close();
+});
+await check('T15: 키보드 — Tab으로 카드에 가서 Enter로 열고, Esc로 닫으면 제자리로', async () => {
+  const p = await open(null, '#/settings', { viewport: { width: 1024, height: 768 } });
+  await p.click('[data-act="sampleData"]').catch(() => {});
+  await p.waitForTimeout(600);
+  await p.goto(`http://127.0.0.1:${localPort}/index.html#/home`);
+  await p.waitForTimeout(400);
+  const card = p.locator('.notice[data-act="editEvent"]').first();
+  assert(await card.getAttribute('tabindex') === '0' && await card.getAttribute('role') === 'button', '카드에 키보드 이동 불가');
+  await card.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('#modal:not([hidden]) form', { timeout: 2000 });
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(100);
+  assert(await p.evaluate(() => document.activeElement?.matches('.notice[data-act="editEvent"]')), '닫은 뒤 포커스가 제자리로 안 돌아옴');
+  const ring = await card.evaluate((el) => getComputedStyle(el).outlineStyle);
+  assert(ring !== 'none', '포커스 테두리 안 보임');
+  assert(!p.errors.length, p.errors.join(' / '));
+  await p.context().close();
+});
+await check('T15: 큰 글씨 모드 — 이 기기에서만 켜고 끔', async () => {
+  const p = await open(null, '#/settings');
+  const fs = () => p.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const before = await fs();
+  await p.click('[data-act="textSize"][data-v="large"]');
+  assert(await fs() > before + 1, '글씨가 안 커짐');
+  await p.reload(); await p.waitForTimeout(300);
+  assert(await fs() > before + 1, '다시 열면 원래대로');
+  await p.click('[data-act="textSize"][data-v="normal"]');
+  assert(await fs() === before, '보통으로 안 돌아옴');
+  await p.context().close();
+});
+await check('사진 일괄 등록 — 사진이 아닌 파일·빈 파일 안내', async () => {
+  const p = await open(null, '#/photos');
+  await p.setInputFiles('#bulkFile', [
+    { name: 'memo.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') },
+    { name: 'empty.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(0) },
+  ]);
+  await p.waitForSelector('.ask-box', { timeout: 2000 });
+  const t = await p.textContent('.ask-box');
+  assert(t.includes('2개 파일은 넣지 않습니다') && t.includes('memo.pdf') && t.includes('빈 파일'), t);
+  await p.click('.ask-box [data-yes]');
+  assert(await visible(p, 'text=넣을 사진이 없습니다'), '안내 없음');
+  await p.context().close();
+});
+
 await browser.close();
 fakeSrv.close(); localSrv.close();
 const fail = results.filter((r) => !r[1]).length;

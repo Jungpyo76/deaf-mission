@@ -494,7 +494,7 @@ label.radio { justify-content: flex-start; text-align: left; }
 .go-row button { min-height: 44px; }
 .ready li { align-items: center; gap: 8px; }
 .ready li.warn { color: var(--bad); }
-.ready li .btnlike { min-height: 36px; }
+.ready li .btnlike { min-height: 44px; }
 .ok-text { color: #2e7d32; font-weight: 600; }
 .dbl { color: #a15c00; font-weight: 600; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -508,3 +508,57 @@ label.radio { justify-content: flex-start; text-align: left; }
 .statusbar button { min-height: 40px; }
 @media (min-width: 900px) { .statusbar { bottom: 20px; } }
 @media print { .statusbar { display: none !important; } }
+
+/* ===== 5단계: 읽기 쉬움·터치 영역·키보드 ===== */
+/* 로그인·안내 화면: 사이드바 여백 없이 화면 정가운데 */
+body.bare { padding-left: 0 !important; padding-bottom: 0; }
+.login { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  max-width: 480px; margin: 0 auto; padding: 24px 20px; text-align: center; }
+.login .help { font-size: .9rem; margin-top: 18px; }
+
+/* 큰 글씨 (기기별 설정) */
+:root.large { font-size: 19.5px; }
+
+/* 보조 글씨 최소 약 14px */
+.chip, .chips .chip { font-size: .88rem; }
+.chip.tiny { font-size: .84rem; }
+.date-badge { font-size: .88rem; }
+.tiny-t, .att .gp, .wd, .fchip .cnt, .stats3 span, .qbtn span, .chip.vol, .photo-prev span, .zh, .bl, .catmore, .mlink, .cal .cell .dn, .vcell span, .vcell span.interp, .muted.small, .small .muted { font-size: .84rem; }
+
+/* 터치 영역 약 44px */
+.ghost, .btnlike, .primary, .danger { min-height: 44px; }
+.ghost.small { min-height: 44px; padding: 8px 12px; font-size: .9rem; }
+.icon { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.fchip { min-height: 44px; padding: 8px 14px; font-size: .9rem; }
+.seg a, .seg button { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+.more { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; margin: -6px -6px -6px 0; }
+.back { display: inline-flex; align-items: center; min-height: 44px; }
+.tick, .todo .tick { min-width: 44px; min-height: 44px; }
+.catmore { min-height: 44px; }
+.tabs a { min-height: 48px; }
+@media (max-width: 600px) { .catf .fchip { min-height: 44px; padding: 6px 12px; font-size: .9rem; } }
+/* 손가락으로 쓰는 기기에서만: 촘촘한 표·목록 안 링크도 넉넉하게 */
+/* 작은 안내 문장 속 링크: 마우스에서도 누르기 쉽게 */
+main .small a, main a.small { display: inline-block; padding: 4px 0; }
+@media (pointer: coarse) {
+  .zn, .mlink { min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  .row > a.grow { min-height: 44px; display: flex; align-items: center; }
+  /* 작은 안내 문장 속 링크 */
+  main .small a, main a.small { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+/* 키보드 이동: 지금 위치가 잘 보이게 */
+:focus-visible { outline: 3px solid #f4b400; outline-offset: 2px; border-radius: 6px; }
+[data-act][tabindex]:focus-visible { outline-offset: -2px; }
+@media print { :focus-visible { outline: none; } }
+
+/* A4 인쇄: 조작 버튼·필터 없이 내용만 (할 일 체크칸은 완료 표시로 남김) */
+@page { size: A4; margin: 12mm; }
+@media print {
+  main button:not(.tick), label.btnlike, .catwrap, .catf, .catmore, .statusbar, .toast, .ask, #modal { display: none !important; }
+  .tick { border-color: #888 !important; color: #000 !important; background: #fff !important; }
+  table { break-inside: auto; } tr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  a { color: inherit; }
+  main a[href="#/settings"] { display: none !important; }
+}

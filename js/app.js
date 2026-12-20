@@ -4,6 +4,7 @@ import { serviceKey, findSession, mergeAttendance, duplicateReport } from './att
 import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, linkReport, readiness } from './people.js';
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
+import { checkBulkFiles } from './files.js';
 const PRESETS = [PRESET_2027];
 import {
   esc, today, fmt, fmtLong, parse, addDays, lastSunday, nextSunday, byDate, byName,
@@ -60,6 +61,14 @@ function saveCats() {
 
 const $main = document.getElementById('main');
 const $modal = document.getElementById('modal');
+/* 큰 글씨 모드: 기기별 설정(개인정보 아님) */
+const LARGE_KEY = 'dm.largeText';
+const largeText = () => { try { return localStorage.getItem(LARGE_KEY) === '1'; } catch { return false; } };
+function setLargeText(on) {
+  try { on ? localStorage.setItem(LARGE_KEY, '1') : localStorage.removeItem(LARGE_KEY); } catch { /* 저장 불가 기기 */ }
+  document.documentElement.classList.toggle('large', on);
+}
+document.documentElement.classList.toggle('large', largeText());
 const $title = document.getElementById('title');
 
 const memberById = (id) => S.members.find((m) => m.id === id) || TRASH.members.find((m) => m.id === id);
@@ -168,6 +177,7 @@ function renderLogin() {
       <h1>대구교회 농인선교부</h1>
       <p>등록된 봉사자만 사용할 수 있습니다.</p>
       <button class="primary big" data-act="signin">Google 계정으로 로그인</button>
+      <p class="help">로그인이 안 되면 선교부 담당자에게 문의하세요.</p>
     </div>`;
 }
 function renderDenied(u) {
@@ -291,6 +301,12 @@ function applyPerms(root = document) {
     else { el.removeAttribute('data-act'); el.classList.remove('tap'); }
   });
   root.querySelectorAll('[data-perm]').forEach((el) => { el.hidden = !can(user, el.dataset.perm); });
+  // 키보드 이동: 버튼이 아닌 누르는 칸(카드·표 칸 등)도 Tab으로 가고 Enter/스페이스로 누름
+  root.querySelectorAll('[data-act]:not(button):not(a[href]):not(input):not(select)').forEach((el) => {
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+    if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+  });
+  root.querySelectorAll('label.btnlike').forEach((el) => { if (!el.hasAttribute('tabindex')) el.tabIndex = 0; });
   root.querySelectorAll('a[href^="#/"]').forEach((a) => {
     const pg = a.getAttribute('href').replace(/^#\/?/, '').split('/')[0];
     if (!canView(user, pg)) a.hidden = true;
@@ -375,7 +391,7 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
         </div>
       </form>
     </div>`;
-  $modal.hidden = false;
+  showModal();
   document.body.classList.add('modal-open');
   const form = $modal.querySelector('form');
   form.addEventListener('submit', async (e) => {
@@ -466,7 +482,14 @@ function bindPhotoField(box) {
   del.addEventListener('click', () => show(''));
 }
 
+let modalOpener = null; // 창을 연 버튼 → 닫으면 그 자리로 포커스 되돌림
+function showModal() {
+  if ($modal.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !$modal.contains(a) ? a : null; }
+  $modal.hidden = false;
+}
 function closeModal() {
+  const back = modalOpener; modalOpener = null;
+  if (!$modal.hidden && back?.isConnected) setTimeout(() => back.focus?.(), 0);
   $modal.hidden = true;
   $modal.innerHTML = '';
   document.body.classList.remove('modal-open');
@@ -474,7 +497,14 @@ function closeModal() {
 $modal.addEventListener('click', (e) => {
   if (e.target === $modal || e.target.closest('[data-close]')) closeModal();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$modal.hidden) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$modal.hidden) return closeModal();
+  if ((e.key === 'Enter' || e.key === ' ') && !e.isComposing) {
+    const t = e.target;
+    if (t.matches?.('[role="button"][data-act]')) { e.preventDefault(); t.click(); }
+    else if (t.matches?.('label.btnlike')) { e.preventDefault(); t.querySelector('input')?.click(); }
+  }
+});
 
 /* ================= 홈 ================= */
 /** 선택한 주일의 준비 상태 — 실제 기록으로만 계산 */
@@ -651,10 +681,10 @@ function viewMembers() {
       <input type="search" id="memberSearch" placeholder="이름·구역·연락처 검색" value="${esc(ui.memberSearch)}" aria-label="성도 검색">
     </div>
     <div class="filters" role="group" aria-label="구분 필터">
-      ${['전체', ...KINDS].map((k) => `<button class="fchip kind ${ui.memberKind === k ? 'on' : ''}" data-act="memberKind" data-v="${k}">${k === '봉사자' ? '봉사자(청인)' : k} ${k === '전체' ? list.length : list.filter((m) => (m.kind || '농인') === k).length}</button>`).join('')}
+      ${['전체', ...KINDS].map((k) => `<button class="fchip kind ${ui.memberKind === k ? 'on' : ''}" data-act="memberKind" data-v="${k}" aria-pressed="${ui.memberKind === k}">${k === '봉사자' ? '봉사자(청인)' : k} ${k === '전체' ? list.length : list.filter((m) => (m.kind || '농인') === k).length}</button>`).join('')}
     </div>
     <div class="filters" role="group" aria-label="상태 필터">
-      ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
+      ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}" aria-pressed="${ui.memberStatus === s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
     </div>
     ${list.length ? `<ul class="list members">${list.map((m) => `
       <li class="member-item" data-kind="${esc(m.kind || '농인')}" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
@@ -1969,7 +1999,7 @@ function viewMinutes() {
   return `
     ${schedTabs('minutes')}
     ${todos.length ? `<section class="card"><h2>📌 남은 할 일 ${todos.length}</h2><ul class="list">${todos.slice(0, 8).map((t) => todoLi(t, true)).join('')}</ul></section>` : ''}
-    ${kinds.length > 1 ? `<div class="filters" role="group" aria-label="회의 종류">${['전체', ...kinds].map((k) => `<button class="fchip ${kind === k ? 'on' : ''}" data-act="minKind" data-v="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
+    ${kinds.length > 1 ? `<div class="filters" role="group" aria-label="회의 종류">${['전체', ...kinds].map((k) => `<button class="fchip ${kind === k ? 'on' : ''}" data-act="minKind" data-v="${esc(k)}" aria-pressed="${kind === k}">${esc(k)}</button>`).join('')}</div>` : ''}
     <section class="card">
       <h2>회의록 ${list.length}</h2>
       ${list.length ? list.map((mn) => {
@@ -2010,17 +2040,28 @@ const schedTabs = (on) => `<div class="seg">
 </div>`;
 
 /* ================= 사진 한꺼번에 넣기 ================= */
-async function loadBulk(files) {
+async function loadBulk(all) {
+  const { ok: files, bad } = checkBulkFiles(all);
   const list = [];
   for (const f of files) {
     if (/json/.test(f.type) || /\.json$/i.test(f.name)) {
       try {
         const j = JSON.parse(await f.text());
-        (j.photos || []).forEach((p, i) => p.photo && list.push({ no: p.no || list.length + 1, photo: p.photo, name: p.name || '' }));
-      } catch { toast('사진 파일을 읽을 수 없습니다'); }
-    } else if (/^image\//.test(f.type)) {
-      try { list.push({ no: list.length + 1, photo: await shrinkPhoto(f), name: f.name.replace(/\.[^.]+$/, '') }); } catch { /* 건너뜀 */ }
+        let n = 0;
+        (j.photos || []).forEach((p) => {
+          if (typeof p?.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(p.photo) && p.photo.length < 2e6) { list.push({ no: p.no || list.length + 1, photo: p.photo, name: String(p.name || '') }); n++; }
+          else bad.push({ name: `${f.name} #${p?.no ?? '?'}`, why: '사진 형식이 아님' });
+        });
+        if (!n && !(j.photos || []).length) bad.push({ name: f.name, why: '사진 묶음 형식이 아님' });
+      } catch { bad.push({ name: f.name, why: '파일을 읽을 수 없음' }); }
+    } else {
+      try { list.push({ no: list.length + 1, photo: await shrinkPhoto(f), name: f.name.replace(/\.[^.]+$/, '') }); }
+      catch { bad.push({ name: f.name, why: '사진을 열 수 없음(손상 또는 이 기기에서 지원하지 않는 형식)' }); }
     }
+  }
+  if (bad.length) {
+    const head = bad.slice(0, 5).map((b) => `· ${b.name}: ${b.why}`).join('\n');
+    await ask(`${bad.length}개 파일은 넣지 않습니다.\n${head}${bad.length > 5 ? `\n… 외 ${bad.length - 5}개` : ''}`, '알겠습니다');
   }
   if (!list.length) return toast('넣을 사진이 없습니다');
   // 사진에 이름이 붙어 있으면 같은 이름의 성도를 미리 골라 둠
@@ -2186,6 +2227,15 @@ function viewSettings() {
     </section>` : ''}
 
     ${fb && can(user, 'accounts.manage') ? accountsCard() : ''}
+
+    <section class="card">
+      <h2>🔠 글씨 크기</h2>
+      <p class="small">이 기기에서만 적용됩니다.</p>
+      <div class="seg" role="group" aria-label="글씨 크기">
+        <button type="button" class="${largeText() ? '' : 'on'}" data-act="textSize" data-v="normal" aria-pressed="${!largeText()}">보통</button>
+        <button type="button" class="${largeText() ? 'on' : ''}" data-act="textSize" data-v="large" aria-pressed="${largeText()}">크게</button>
+      </div>
+    </section>
 
     <section class="card">
       <h2>🔔 알림</h2>
@@ -2425,7 +2475,7 @@ async function showAudit() {
         <div class="muted">${esc(r.by || '')} · ${esc(r.docId || '')}${r.fields?.length ? ` · ${esc(r.fields.slice(0, 8).join(', '))}` : ''}</div></li>`;
     }).join('')}</ul>` : empty('이력이 없습니다')}
   </div>`;
-  $modal.hidden = false;
+  showModal();
   document.body.classList.add('modal-open');
 }
 
@@ -2477,7 +2527,7 @@ function importSheet() {
         </div>
       </form>`}
   </div>`;
-  $modal.hidden = false;
+  showModal();
   document.body.classList.add('modal-open');
   const f = $modal.querySelector('#impForm');
   f?.addEventListener('submit', async (e) => {
@@ -2616,7 +2666,7 @@ const ACTIONS = {
     $modal.innerHTML = `<div class="sheet photo-view" role="dialog" aria-modal="true" aria-label="${esc(m.name)} 사진">
       <header><h2>${esc(m.name)}</h2><button type="button" class="icon" data-close aria-label="닫기">✕</button></header>
       <img src="${esc(m.photo)}" alt="${esc(m.name)} 사진"></div>`;
-    $modal.hidden = false;
+    showModal();
     document.body.classList.add('modal-open');
   },
   memberStatus: (el) => {
@@ -2886,6 +2936,7 @@ const ACTIONS = {
   editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,
+  textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
 };
 
 document.addEventListener('click', (e) => {
