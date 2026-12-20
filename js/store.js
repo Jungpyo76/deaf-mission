@@ -74,6 +74,7 @@ async function firebaseBackend() {
 
   return {
     async init() {
+      await fa.getRedirectResult(auth).catch(() => null);
       const user = await new Promise((res) => {
         const un = fa.onAuthStateChanged(auth, (u) => { un(); res(u); });
       });
@@ -99,7 +100,15 @@ async function firebaseBackend() {
     update: (c, id, patch) => fs.updateDoc(fs.doc(db, c, id), clean(patch)),
     remove: (c, id) => fs.deleteDoc(fs.doc(db, c, id)),
     async signIn() {
-      await fa.signInWithPopup(auth, new fa.GoogleAuthProvider());
+      const provider = new fa.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        await fa.signInWithPopup(auth, provider);
+      } catch (e) {
+        // 팝업이 막히는 브라우저(일부 휴대폰·앱 안 브라우저)는 페이지 이동 방식으로
+        if (/popup-blocked|operation-not-supported|cancelled-popup/.test(e.code || '')) return fa.signInWithRedirect(auth, provider);
+        throw e;
+      }
       location.reload();
     },
     async signOut() {

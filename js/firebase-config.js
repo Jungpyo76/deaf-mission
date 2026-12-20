@@ -6,10 +6,10 @@
 // (이 값들은 공개되어도 괜찮은 값입니다. 데이터는 Firestore 보안 규칙으로 보호됩니다.)
 
 export const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: "",
+  apiKey: "AIzaSyBN0uO5b-zDBq-9VCUk-Lvzz7-vggB0T60",
+  authDomain: "deaf-mission.firebaseapp.com",
+  projectId: "deaf-mission",
+  storageBucket: "deaf-mission.firebasestorage.app",
+  messagingSenderId: "481484416049",
+  appId: "1:481484416049:web:58f3e68af6405de9762110",
 };
