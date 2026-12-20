@@ -678,6 +678,7 @@ function sundayOn(day) {
   const T = tpl();
   const p = sundayPlan(day);
   const base = { date: day, category: REG, virtual: 'sunday' };
+  if (p.off && p.revival) return [{ ...base, id: `s-0-${day}`, title: '대전도집회 주일 집회', time: '11:00', note: p.note === REVIVAL_SUN ? '11:00~12:30' : p.note }];
   if (p.off) return [{ ...base, id: `s-0-${day}`, title: '주일 특별 일정', note: p.note }];
   const who = T.worshipOrder.map((o) => [o, personsFor(day, o)]).filter(([, n]) => n).map(([o, n]) => `${o} ${n}`).join(' · ');
   const extras = p.extras.join(', ');
@@ -1072,18 +1073,23 @@ function defaultExtras(date) {
   const hit = bw === 'last' ? isLastSundayOfMonth(date) : bw && String(weekOfMonth(date)) === String(bw);
   return hit ? ['생월축하'] : [];
 }
+const REVIVAL_SUN = '대전도집회 주일 집회 11:00~12:30';
 function sundayPlan(date) {
   const doc = S.sundays.find((x) => x.id === date);
+  // 대전도집회 주일: 따로 저장하지 않았으면 대전도집회 주일 집회로 대신함
+  const revival = parse(date).getDay() === 0 && revivalOn(date);
+  const auto = revival && !doc?.planned;
   return {
     saved: !!doc?.planned,
-    off: !!doc?.off,
+    revival,
+    off: auto || !!doc?.off,
     details: doc?.details || {},
     extras: doc?.extras ?? defaultExtras(date),
     extraNote: doc?.extraNote || '',
     fellowship: doc?.fellowship ?? defaultFellowship(date),
     fellowshipNote: doc?.fellowshipNote || '',
     meetNote: doc?.meetNote || '',
-    note: doc?.note || '',
+    note: doc?.note || (auto ? REVIVAL_SUN : ''),
   };
 }
 const birthdaysIn = (month) => S.members
@@ -1103,7 +1109,8 @@ function sundayCard(date, compact = false) {
     : `<div class="card-head"><h2>${fmt(date)} <span class="muted small">${weekOfMonth(date)}째 주일</span></h2>
        <span>${p.saved ? '' : chip('기본값', 'new')} <button class="ghost small" data-act="editSunday" data-date="${date}">편집</button></span></div>`;
   const body = p.off
-    ? `<p class="special">📌 특별 일정${p.note ? ` · ${esc(p.note)}` : ''}</p>`
+    ? p.revival && p.note === REVIVAL_SUN ? `<p class="special">📌 ${REVIVAL_SUN}</p>`
+      : `<p class="special">📌 ${p.revival ? '대전도집회 주일' : '특별 일정'}${p.note ? ` · ${esc(p.note)}` : ''}</p>`
     : `<div class="prog">
       <div class="blk"><span class="tm">${esc(T.meetTime)}</span><div class="grow"><b>${esc(T.meetTitle)}</b>
         ${p.meetNote ? `<div class="small muted">${esc(p.meetNote)}</div>` : ''}</div></div>
