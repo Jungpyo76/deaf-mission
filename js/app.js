@@ -14,7 +14,9 @@ const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
-const SERVICES = ['주일예배', '오후예배', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
+/** 예전 이름 → 새 이름 (예전 출석 기록도 새 이름으로 보임) */
+const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
+const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
 const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
 
@@ -28,7 +30,7 @@ const ui = {
   att: null, // { date, service, present:Set, guests, note, id }
   sched: { catOpen: (() => { try { return !!localStorage.getItem('dm_ui_catopen'); } catch { return false; } })(), only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
-  stats: { weeks: 12, service: '주일예배' },
+  stats: { weeks: 12, service: '주일 말씀' },
 };
 
 function loadCats() {
@@ -64,7 +66,10 @@ async function boot() {
   if (r.denied) return renderDenied(r.user);
   user = r.user;
   const cols = store.mode === 'firebase' ? [...COLS, 'allowed'] : COLS;
-  cols.forEach((c) => store.subscribe(c, (rows) => { S[c] = rows; scheduleRender(); }));
+  cols.forEach((c) => store.subscribe(c, (rows) => {
+    S[c] = c === 'attendance' ? rows.map((a) => (OLD_SERVICE[a.service] ? { ...a, service: OLD_SERVICE[a.service] } : a)) : rows;
+    scheduleRender();
+  }));
   window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
   document.body.classList.remove('loading');
   render();
@@ -523,7 +528,7 @@ function memberForm(m) {
   });
 }
 
-function attendanceRate(memberId, weeks = 12, service = '주일예배') {
+function attendanceRate(memberId, weeks = 12, service = '주일 말씀') {
   const from = addDays(today(), -weeks * 7);
   const recs = S.attendance.filter((a) => a.service === service && a.date >= from && a.date <= today());
   const n = recs.filter((a) => (a.present || []).includes(memberId)).length;
@@ -640,7 +645,7 @@ function attSplit() {
 }
 
 function viewAttendance() {
-  if (!ui.att) loadAtt(lastSunday(), '주일예배');
+  if (!ui.att) loadAtt(lastSunday(), '주일 말씀');
   const a = ui.att;
   // 저장된 기록이 다른 봉사자에 의해 바뀐 경우(편집 전) 다시 불러오기
   if (!a.dirty) loadAtt(a.date, a.service);
@@ -1938,7 +1943,7 @@ async function sampleData(silent = false) {
   }
   for (let w = 0; w < 6; w++) {
     const d = addDays(lastSunday(), -7 * w);
-    await store.add('attendance', { date: d, service: '주일예배', present: ids.filter((_, i) => (i + w) % 4 !== 0), guests: w % 2 });
+    await store.add('attendance', { date: d, service: '주일 말씀', present: ids.filter((_, i) => (i + w) % 4 !== 0), guests: w % 2 });
   }
   const s = nextSunday();
   await store.add('roles', { date: s, role: '통역', person: '오다감' });
