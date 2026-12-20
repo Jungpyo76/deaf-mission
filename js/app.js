@@ -26,7 +26,7 @@ const ui = {
   memberStatus: '전체',
   memberKind: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
-  sched: { only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
+  sched: { catOpen: (() => { try { return !!localStorage.getItem('dm_ui_catopen'); } catch { return false; } })(), only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일예배' },
 };
@@ -137,7 +137,20 @@ function render() {
   afterRender(page);
 }
 
+/** 분류 버튼이 한 줄을 넘을 때만 '더보기' 표시 */
+function fitCats() {
+  const w = document.querySelector('.catwrap');
+  if (!w) return;
+  const f = w.querySelector('.catf');
+  w.classList.add('measure');
+  const over = f.scrollWidth > f.clientWidth + 1;
+  w.classList.remove('measure');
+  w.classList.toggle('fits', !over && !w.classList.contains('open'));
+  if (w.classList.contains('open')) w.classList.toggle('fits', [...f.children].every((c) => c.offsetTop === f.firstElementChild.offsetTop));
+}
+window.addEventListener('resize', () => fitCats());
 function afterRender(page) {
+  if (page === 'schedule') fitCats();
   if (page === 'members') applyMemberFilter();
   if (page === 'notify') markNotifySeen(); else updateBell();
 }
@@ -1007,10 +1020,11 @@ function catFilter() {
   if (cats.length < 2) return '';
   const only = ui.sched.only;
   const n = (c) => (c === REG ? '매주' : evs.filter((e) => (e.category || '기타') === c).length);
-  return `<div class="filters catf" role="group" aria-label="분류 골라 보기">
+  const open = ui.sched.catOpen;
+  return `<div class="catwrap ${open ? 'open' : ''}"><div class="filters catf" role="group" aria-label="분류 골라 보기">
     <button class="fchip ${only.size ? '' : 'on'}" data-act="catAll" aria-pressed="${!only.size}">전체</button>
     ${cats.map((c) => `<button class="fchip pick cat-${catKey(c)} ${only.has(c) ? 'on' : ''}" data-act="toggleCat" data-v="${esc(c)}" aria-pressed="${only.has(c)}"><i class="dot"></i>${esc(c)} <span class="cnt">${n(c)}</span></button>`).join('')}
-  </div>
+  </div><button type="button" class="catmore" data-act="catMore" aria-expanded="${!!open}">${open ? '접기 ▴' : '… 더보기'}</button></div>
   ${only.size ? `<p class="small muted catnote">${[...only].map(esc).join(', ')} 일정만 보는 중 · <a href="#" data-act="catAll">전체 보기</a></p>` : ''}`;
 }
 
@@ -1949,6 +1963,11 @@ const ACTIONS = {
     const c = el.dataset.v;
     if (o.has(c)) o.delete(c); else o.add(c);
     saveCats();
+    render();
+  },
+  catMore: () => {
+    ui.sched.catOpen = !ui.sched.catOpen;
+    try { localStorage.setItem('dm_ui_catopen', ui.sched.catOpen ? '1' : ''); } catch { /* 무시 */ }
     render();
   },
   catAll: () => {

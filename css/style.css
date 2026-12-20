@@ -442,3 +442,12 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .top .badge { position: absolute; top: -2px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #e5484d; color: #fff; font-size: .7rem; font-weight: 700; line-height: 18px; text-align: center; }
 .dayhead { font-size: .9rem; color: var(--c); margin: 14px 0 4px; }
 .dayhead:first-of-type { margin-top: 4px; }
+
+/* 일정 분류: 한 줄로 줄이고 '더보기' */
+.catwrap { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
+.catwrap .catf { flex: 1; min-width: 0; margin-bottom: 0; }
+.catwrap:not(.open) .catf { flex-wrap: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.catwrap.measure .catf { -webkit-mask-image: none; mask-image: none; }
+.catwrap.fits .catf { -webkit-mask-image: none; mask-image: none; }
+.catwrap.fits .catmore { display: none; }
+.catmore { flex: none; margin-top: 10px; white-space: nowrap; min-height: 34px; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--bd); background: #fff; color: var(--c); font-size: .82rem; font-weight: 600; }
