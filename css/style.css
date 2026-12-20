@@ -269,3 +269,27 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
   .year-grid { grid-template-columns: repeat(3, 1fr); }
   .monthnav { display: none; }
 }
+
+/* 주일 순서 */
+.sunday.cur { outline: 2px solid #f0d36b; }
+.card.fixed { background: var(--c2); }
+.prog { display: flex; flex-direction: column; gap: 10px; }
+.blk { display: flex; gap: 10px; align-items: flex-start; }
+.tm { font-weight: 700; color: var(--c); min-width: 46px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.order { list-style: none; margin: 6px 0 0; padding: 0; border-left: 3px solid #e4dbf3; }
+.order li { display: flex; gap: 8px; padding: 3px 0 3px 10px; font-size: .95rem; }
+.ol { color: #6b4fa0; font-weight: 700; font-size: .85rem; min-width: 34px; padding-top: 1px; }
+.chip.ex { background: #fdf3e1; color: var(--warn); }
+.chip.fel { background: var(--ok2); color: var(--ok); }
+.special { background: var(--warn2); padding: 10px; border-radius: 10px; margin: 0; }
+@media print { .sunday { outline: none; } .sunday .ghost, .sunday .chip.new { display: none; } }
+
+/* 차량 */
+.tgrid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 560px) { .tgrid { grid-template-columns: 1fr 1fr; } }
+.tlabel { font-weight: 700; font-size: .9rem; margin-bottom: 4px; }
+.tpt { padding: 6px 10px; border-left: 3px solid var(--c2); margin-bottom: 4px; }
+.tname { font-weight: 600; }
+.tdrv { font-size: .92rem; }
+.miss { color: var(--bad); font-weight: 600; }
+.tline { display: block; color: var(--tx); border-top: 1px dashed var(--bd); margin-top: 10px; padding-top: 8px; }

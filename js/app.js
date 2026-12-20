@@ -10,11 +10,11 @@ const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['예배', '행사', '교육', '회의', '공지', '기타'];
 const SERVICES = ['주일예배', '오후예배', '수요예배', '금요기도회', '기타'];
-const DEFAULT_ROLES = ['통역', '찬송', '암송'];
-const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'config'];
+const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
+const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'config'];
 
 /* ================= 상태 ================= */
-const S = { members: [], attendance: [], visits: [], events: [], roles: [], config: [], allowed: [] };
+const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], config: [], allowed: [] };
 let user = null;
 const ui = {
   memberSearch: '',
@@ -95,10 +95,12 @@ const VIEWS = {
   attendance: ['출석', viewAttendance],
   stats: ['출석 통계', viewStats],
   schedule: ['일정', viewSchedule],
-  roles: ['역할', viewRoles],
+  sunday: ['주일 순서', viewSunday],
+  roles: ['역할표', viewRoles],
+  transport: ['차량', viewTransport],
   settings: ['설정', viewSettings],
 };
-const NAV_OF = { member: 'members', visits: 'members', stats: 'attendance' };
+const NAV_OF = { member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -225,9 +227,6 @@ function viewHome() {
   const notices = S.events.filter((e) => e.category === '공지').sort(byDate).reverse().slice(0, 3);
   const upcoming = S.events.filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t).sort(byDate).slice(0, 5);
   const sun = nextSunday();
-  const roleDates = [...new Set(S.roles.filter((r) => r.date >= t).map((r) => r.date))].sort();
-  const roleDay = roleDates[0] || sun;
-  const dayRoles = S.roles.filter((r) => r.date === roleDay);
   const lastAtt = [...S.attendance].sort(byDate).reverse()[0];
   const recentVisits = [...S.visits].sort(byDate).reverse().slice(0, 3);
 
@@ -243,17 +242,7 @@ function viewHome() {
       <button class="ghost small" data-act="addNotice">＋ 공지 쓰기</button>
     </section>
 
-    <section class="card">
-      <div class="card-head"><h2>🙌 ${roleDay === sun ? '이번 주일' : fmt(roleDay)} 역할</h2><a href="#/roles" class="more">역할표</a></div>
-      <div class="muted small">${fmtLong(roleDay)}</div>
-      <div class="role-grid">
-        ${roleTypes().map((rt) => {
-          const names = dayRoles.filter((r) => r.role === rt).map((r) => r.person);
-          return `<div class="role-cell" data-act="editRoleCell" data-date="${roleDay}" data-role="${esc(rt)}">
-            <div class="rt">${esc(rt)}</div><div class="rp">${names.length ? esc(names.join(', ')) : '<span class="muted">미정</span>'}</div></div>`;
-        }).join('')}
-      </div>
-    </section>
+    ${sundayCard(sun, true)}
 
     <section class="card">
       <div class="card-head"><h2>📅 다가오는 일정</h2><a href="#/schedule" class="more">달력</a></div>
@@ -298,7 +287,7 @@ function viewMembers() {
       ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
     </div>
     ${list.length ? `<ul class="list members">${list.map((m) => `
-      <li class="member-item" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.phone, m.note].join(' ').toLowerCase())}">
+      <li class="member-item" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
         <a href="#/member/${m.id}" class="row">
           <div class="avatar">${esc((m.name || '?').slice(0, 1))}</div>
           <div class="grow">
@@ -332,6 +321,8 @@ const MEMBER_FIELDS = () => [
   { name: 'phone', label: '연락처 (문자·영상통화)', type: 'tel', placeholder: '010-0000-0000' },
   { name: 'comm', label: '의사소통 방법', type: 'checks', options: COMM },
   { name: 'family', label: '가족·보호자 연락처', placeholder: '예: 딸 김OO 010-...' },
+  { name: 'pickup', label: '🌅 차량 타는 곳 (아침)', type: 'select', options: ['', ...(transportCfg().pickup || []).map((p) => p.name)] },
+  { name: 'dropoff', label: '🌇 차량 내리는 곳 (오후)', type: 'select', options: ['', ...(transportCfg().dropoff || []).map((p) => p.name)] },
   { name: 'address', label: '주소' },
   { name: 'registered', label: '등록일', type: 'date' },
   { name: 'note', label: '메모', type: 'textarea' },
@@ -385,7 +376,7 @@ function viewMember(id) {
         <a class="cbtn" href="tel:${tel}">📹 영상·전화</a>
       </div>` : ''}
       ${(m.comm || []).length ? `<div class="chips">${m.comm.map((c) => chip(c)).join('')}</div>` : ''}
-      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('주소', m.address)}${row('등록일', m.registered)}
+      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('차량 타는 곳', m.pickup)}${row('차량 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
 
@@ -630,6 +621,7 @@ function monthView() {
       <div class="card-head"><h2>${fmtLong(sel)}</h2><button class="ghost small" data-act="addEvent">＋ 일정</button></div>
       ${selEvents.length ? `<ul class="list">${selEvents.map(eventLi).join('')}</ul>` : empty('일정 없음')}
       ${selRoles.length ? `<div class="chips">${selRoles.map((r) => chip(`${r.role}: ${r.person}`, 'role')).join('')}</div>` : ''}
+      ${weekday(sel) === '일' ? `<button class="ghost small" data-act="gotoSunday" data-date="${sel}">🙌 이 주일 순서 보기</button>` : ''}
     </section>
     <section class="card">
       <h2>${m}월 일정 ${inMonth.length}</h2>
@@ -659,6 +651,396 @@ function yearView() {
     </div>
     <h1 class="print-only">대구교회 농인선교부 ${y}년 연간 일정</h1>
     <div class="year-grid">${months.join('')}</div>`;
+}
+
+/* ================= 주일 순서 ================= */
+const ALT = '구역·초청 격월';
+const DEFAULT_TPL = {
+  meetTime: '10:00', meetTitle: '봉사자 모임',
+  worshipTime: '11:00', worshipTitle: '말씀 예배',
+  worshipOrder: ['찬송', '암송', '설교', '광고'],
+  fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
+  fellowshipTypes: ['회별교제', '팀별교제', '구역교제', '초청교제'],
+  rules: { 1: '회별교제', 2: '팀별교제', 3: ALT, 4: '팀별교제', 5: '회별교제' },
+  zoneOdd: true, // true: 홀수달 구역교제·짝수달 초청교제
+  extraEvents: ['생월축하', '성경읽기 시상', '환영회', '환송회'],
+  birthdayWeek: '1', // '' | '1'~'4' | 'last'
+};
+const tpl = () => {
+  const v = S.config.find((x) => x.key === 'sundayTemplate')?.value || {};
+  return { ...DEFAULT_TPL, ...v, rules: { ...DEFAULT_TPL.rules, ...(v.rules || {}) } };
+};
+const weekOfMonth = (date) => Math.ceil(parse(date).getDate() / 7);
+const isLastSundayOfMonth = (date) => addDays(date, 7).slice(0, 7) !== date.slice(0, 7);
+
+function defaultFellowship(date) {
+  const T = tpl();
+  const r = T.rules[weekOfMonth(date)] || '';
+  if (r !== ALT) return r;
+  const odd = (parse(date).getMonth() + 1) % 2 === 1;
+  return odd === T.zoneOdd ? '구역교제' : '초청교제';
+}
+function defaultExtras(date) {
+  const bw = tpl().birthdayWeek;
+  const hit = bw === 'last' ? isLastSundayOfMonth(date) : bw && String(weekOfMonth(date)) === String(bw);
+  return hit ? ['생월축하'] : [];
+}
+function sundayPlan(date) {
+  const doc = S.sundays.find((x) => x.id === date);
+  return {
+    saved: !!doc?.planned,
+    off: !!doc?.off,
+    details: doc?.details || {},
+    extras: doc?.extras ?? defaultExtras(date),
+    extraNote: doc?.extraNote || '',
+    fellowship: doc?.fellowship ?? defaultFellowship(date),
+    fellowshipNote: doc?.fellowshipNote || '',
+    meetNote: doc?.meetNote || '',
+    note: doc?.note || '',
+  };
+}
+const birthdaysIn = (month) => S.members
+  .filter((m) => m.birth && m.status !== '이사·전출' && parse(m.birth).getMonth() + 1 === month)
+  .sort((a, b) => parse(a.birth).getDate() - parse(b.birth).getDate());
+const personsFor = (date, role) => S.roles.filter((r) => r.date === date && r.role === role).map((r) => r.person).filter(Boolean).join(', ');
+
+function sundayCard(date, compact = false) {
+  const T = tpl();
+  const p = sundayPlan(date);
+  const month = parse(date).getMonth() + 1;
+  const interp = T.worshipOrder.includes('통역') ? '' : personsFor(date, '통역');
+  const bdays = p.extras.includes('생월축하') ? birthdaysIn(month) : [];
+  const head = compact
+    ? `<div class="card-head"><h2>🙌 ${date === nextSunday() ? '이번 주일' : fmt(date)} 순서</h2><a href="#/sunday" class="more">월별 순서</a></div>
+       <div class="muted small" style="margin-top:-6px">${fmtLong(date)}</div>`
+    : `<div class="card-head"><h2>${fmt(date)} <span class="muted small">${weekOfMonth(date)}째 주일</span></h2>
+       <span>${p.saved ? '' : chip('기본값', 'new')} <button class="ghost small" data-act="editSunday" data-date="${date}">편집</button></span></div>`;
+  const body = p.off
+    ? `<p class="special">📌 특별 일정${p.note ? ` · ${esc(p.note)}` : ''}</p>`
+    : `<div class="prog">
+      <div class="blk"><span class="tm">${esc(T.meetTime)}</span><div class="grow"><b>${esc(T.meetTitle)}</b>
+        ${p.meetNote ? `<div class="small muted">${esc(p.meetNote)}</div>` : ''}</div></div>
+      <div class="blk"><span class="tm">${esc(T.worshipTime)}</span><div class="grow"><b>${esc(T.worshipTitle)}</b>
+        ${interp ? `<span class="small muted"> · 통역 ${esc(interp)}</span>` : ''}
+        <ol class="order">
+          ${T.worshipOrder.map((o) => {
+            const who = personsFor(date, o);
+            const d = p.details[o];
+            return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}</span></li>`;
+          }).join('')}
+          ${p.extras.length || p.extraNote ? `<li class="extra"><span class="ol">추가</span><span class="grow">${p.extras.map((x) => chip(x, 'ex')).join(' ')}
+            ${bdays.length ? `<div class="small">🎂 ${bdays.map((m) => `${esc(m.name)}(${parse(m.birth).getDate()}일)`).join(', ')}</div>` : ''}
+            ${p.extraNote ? `<div class="small muted">${esc(p.extraNote)}</div>` : ''}</span></li>` : ''}
+        </ol></div></div>
+      <div class="blk"><span class="tm">${esc(T.fellowshipTime)}</span><div class="grow"><b>${esc(T.fellowshipTitle)}</b>
+        ${p.fellowship ? chip(p.fellowship, 'fel') : ''}
+        ${p.fellowshipNote ? `<div class="small muted">${esc(p.fellowshipNote)}</div>` : ''}</div></div>
+    </div>
+    ${p.note ? `<div class="note small">${esc(p.note)}</div>` : ''}`;
+  const tline = compact ? ['pickup', 'dropoff'].map((kind) => {
+    const pts = transportCfg()[kind] || [];
+    if (!pts.length) return '';
+    return `<div class="small">${TKIND[kind][2]} ${pts.map((pt) => {
+      const d = driverFor(date, kind, pt).name;
+      return `${esc(pt.name)} ${d ? `<b>${esc(d)}</b>` : '<span class="miss">미정</span>'}`;
+    }).join(' · ')}</div>`;
+  }).join('') : '';
+  return `<section class="card sunday ${date === nextSunday() ? 'cur' : ''} ${compact ? 'tap' : ''}" ${compact ? `data-act="editSunday" data-date="${date}"` : ''}>${head}${body}
+    ${tline ? `<a href="#/transport" class="tline">${tline}</a>` : ''}</section>`;
+}
+
+function sundaySubTabs(on) {
+  return `<div class="seg">
+    <a href="#/sunday" class="${on === 'sunday' ? 'on' : ''}">주일 순서</a>
+    <a href="#/roles" class="${on === 'roles' ? 'on' : ''}">역할표</a>
+    <a href="#/transport" class="${on === 'transport' ? 'on' : ''}">차량</a>
+  </div>`;
+}
+
+function viewSunday() {
+  const { y, m } = ui.roles;
+  const T = tpl();
+  const bdays = birthdaysIn(m);
+  return `
+    ${sundaySubTabs('sunday')}
+    <div class="monthnav">
+      <button class="icon" data-act="sundayMonth" data-d="-1" aria-label="이전 달">◀</button>
+      <b>${y}년 ${m}월 주일 순서</b>
+      <button class="icon" data-act="sundayMonth" data-d="1" aria-label="다음 달">▶</button>
+      <button class="ghost small" data-act="print">🖨</button>
+    </div>
+    <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 주일 순서</h1>
+    <section class="card fixed">
+      <div class="small">
+        <b>고정 일정</b> · ${esc(T.meetTime)} ${esc(T.meetTitle)} · ${esc(T.worshipTime)} ${esc(T.worshipTitle)} · ${esc(T.fellowshipTime)} ${esc(T.fellowshipTitle)}
+        ${bdays.length ? `<br>🎂 ${m}월 생일: ${bdays.map((x) => `${esc(x.name)}(${parse(x.birth).getDate()}일)`).join(', ')}` : ''}
+      </div>
+      <a href="#/settings" class="small">고정 일정·교제 순환 바꾸기 →</a>
+    </section>
+    ${sundaysOfMonth(y, m).map((d) => sundayCard(d)).join('')}
+    <p class="muted small center">'기본값'은 고정 일정에서 자동으로 채운 순서입니다. 편집해서 저장하면 확정됩니다.</p>`;
+}
+
+const DETAIL_HINT = { 찬송: '곡명·장', 암송: '본문 (예: 시편 23:1)', 설교: '제목·본문', 광고: '' };
+
+function sundayForm(date) {
+  const T = tpl();
+  const p = sundayPlan(date);
+  const names = [...S.members].sort(byName).map((m) => m.name);
+  const order = T.worshipOrder;
+  const roleList = order.includes('통역') ? order : [...order, '통역'];
+  const fields = [
+    { name: 'mode', label: '진행', type: 'select', options: ['평소대로', '특별 일정 (연합예배·야외예배 등)'] },
+    { name: 'meetNote', label: `${T.meetTime} ${T.meetTitle} 메모`, placeholder: '예: 성탄 행사 준비 점검' },
+  ];
+  order.forEach((o, i) => {
+    fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: names, placeholder: '이름 (여러 명은 쉼표로)' });
+    fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
+  });
+  if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: names });
+  const extraOpts = [...new Set([...T.extraEvents, ...p.extras])];
+  fields.push(
+    { name: 'extras', label: '추가 순서', type: 'checks', options: extraOpts },
+    { name: 'extraNote', label: '추가 순서 메모', placeholder: '예: 환영 - 김OO 새가족 / 환송 - 이OO 이사' },
+    { name: 'fellowship', label: `${T.fellowshipTitle} 종류`, type: 'select', options: ['', ...new Set([...T.fellowshipTypes, ...(p.fellowship ? [p.fellowship] : [])])] },
+    { name: 'fellowshipNote', label: '교제 메모', placeholder: '예: 초청 대상, 장소' },
+    { name: 'note', label: '기타 메모', type: 'textarea', rows: 2 },
+  );
+  const values = {
+    mode: p.off ? '특별 일정 (연합예배·야외예배 등)' : '평소대로',
+    meetNote: p.meetNote, extras: p.extras, extraNote: p.extraNote,
+    fellowship: p.fellowship, fellowshipNote: p.fellowshipNote, note: p.note,
+    interp: personsFor(date, '통역'),
+  };
+  order.forEach((o, i) => { values[`p${i}`] = personsFor(date, o); values[`d${i}`] = p.details[o] || ''; });
+
+  openForm({
+    title: `${fmtLong(date)} 주일 순서`,
+    fields,
+    values,
+    onSubmit: async (d) => {
+      const details = {};
+      order.forEach((o, i) => { if (d[`d${i}`]) details[o] = d[`d${i}`]; });
+      await saveSunday(date, {
+        planned: true, off: d.mode !== '평소대로', details, extras: d.extras, extraNote: d.extraNote,
+        fellowship: d.fellowship, fellowshipNote: d.fellowshipNote, meetNote: d.meetNote, note: d.note,
+      });
+      // 담당자는 역할표(roles)와 같은 데이터로 저장
+      for (const role of roleList) {
+        const i = order.indexOf(role);
+        const person = i >= 0 ? d[`p${i}`] : d.interp;
+        const ex = S.roles.filter((r) => r.date === date && r.role === role);
+        if (person) {
+          if (!ex.length) await store.add('roles', { date, role, person });
+          else {
+            if (ex[0].person !== person) await store.update('roles', ex[0].id, { person });
+            for (const r of ex.slice(1)) await store.remove('roles', r.id);
+          }
+        } else {
+          for (const r of ex) await store.remove('roles', r.id);
+        }
+      }
+    },
+    onDelete: p.saved ? async () => {
+      const keep = S.sundays.find((x) => x.id === date);
+      await store.set('sundays', date, { date, transport: keep?.transport || {}, transportNote: keep?.transportNote || '' });
+    } : null,
+  });
+}
+
+function templateSummary() {
+  const T = tpl();
+  const weeks = [1, 2, 3, 4, 5].map((w) => `${w}째 주 ${esc(T.rules[w] || '없음')}`).join(' · ');
+  const bw = T.birthdayWeek === 'last' ? '마지막 주일' : T.birthdayWeek ? `${T.birthdayWeek}째 주일` : '자동 안 함';
+  return `<div class="small">
+    <div>${esc(T.meetTime)} ${esc(T.meetTitle)}</div>
+    <div>${esc(T.worshipTime)} ${esc(T.worshipTitle)}: ${esc(T.worshipOrder.join(' → '))} → 추가 순서</div>
+    <div>${esc(T.fellowshipTime)} ${esc(T.fellowshipTitle)}</div>
+    <div class="muted">교제 순환: ${weeks}<br>격월: ${T.zoneOdd ? '홀수달 구역교제 · 짝수달 초청교제' : '짝수달 구역교제 · 홀수달 초청교제'}<br>생월축하: ${bw}</div>
+  </div>`;
+}
+
+function templateForm() {
+  const T = tpl();
+  const ruleOpts = [{ value: '', label: '없음' }, ...T.fellowshipTypes.map((x) => ({ value: x, label: x })), { value: ALT, label: '구역교제·초청교제 격월' }];
+  const ZONE = ['홀수달 구역교제 · 짝수달 초청교제', '짝수달 구역교제 · 홀수달 초청교제'];
+  const csv = (v) => [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))];
+  openForm({
+    title: '주일 고정 일정',
+    fields: [
+      { name: 'meetTime', label: '봉사자 모임 시간', type: 'time' },
+      { name: 'meetTitle', label: '봉사자 모임 이름' },
+      { name: 'worshipTime', label: '말씀(예배) 시간', type: 'time' },
+      { name: 'worshipTitle', label: '말씀(예배) 이름' },
+      { name: 'worshipOrder', label: '예배 순서 (쉼표로 구분)', required: true },
+      { name: 'extraEvents', label: '추가 순서 종류 (쉼표로 구분)' },
+      { name: 'birthdayWeek', label: '생월축하 자동 넣기', type: 'select', options: [{ value: '', label: '자동 안 함' }, ...[1, 2, 3, 4].map((w) => ({ value: String(w), label: `${w}째 주일` })), { value: 'last', label: '마지막 주일' }] },
+      { name: 'fellowshipTime', label: '오후 교제 시간', type: 'time' },
+      { name: 'fellowshipTitle', label: '오후 교제 이름' },
+      { name: 'fellowshipTypes', label: '교제 종류 (쉼표로 구분)', required: true },
+      ...[1, 2, 3, 4, 5].map((w) => ({ name: `r${w}`, label: `${w}째 주일 교제`, type: 'select', options: ruleOpts })),
+      { name: 'zone', label: '격월 순서', type: 'select', options: ZONE },
+    ],
+    values: {
+      ...T,
+      worshipOrder: T.worshipOrder.join(', '),
+      extraEvents: T.extraEvents.join(', '),
+      fellowshipTypes: T.fellowshipTypes.join(', '),
+      zone: T.zoneOdd ? ZONE[0] : ZONE[1],
+      ...Object.fromEntries([1, 2, 3, 4, 5].map((w) => [`r${w}`, T.rules[w] || ''])),
+    },
+    onSubmit: async (d) => {
+      const value = {
+        meetTime: d.meetTime, meetTitle: d.meetTitle,
+        worshipTime: d.worshipTime, worshipTitle: d.worshipTitle, worshipOrder: csv(d.worshipOrder),
+        extraEvents: csv(d.extraEvents), birthdayWeek: d.birthdayWeek,
+        fellowshipTime: d.fellowshipTime, fellowshipTitle: d.fellowshipTitle, fellowshipTypes: csv(d.fellowshipTypes),
+        rules: Object.fromEntries([1, 2, 3, 4, 5].map((w) => [w, d[`r${w}`]])),
+        zoneOdd: d.zone === ZONE[0],
+      };
+      await store.set('config', 'sundayTemplate', { key: 'sundayTemplate', value });
+      // 예배 순서에 새 항목이 생기면 역할 종류에도 추가
+      const rt = roleTypes();
+      const missing = value.worshipOrder.filter((o) => !rt.includes(o));
+      if (missing.length) {
+        const c = S.config.find((x) => x.key === 'roleTypes');
+        const v = [...rt, ...missing];
+        if (c) await store.update('config', c.id, { value: v });
+        else await store.set('config', 'roleTypes', { key: 'roleTypes', value: v });
+      }
+    },
+  });
+}
+
+/* ================= 차량 수송 ================= */
+const DEFAULT_TRANSPORT = {
+  pickup: [
+    { name: '경산터미널', time: '', driver: '' },
+    { name: '둔산', time: '', driver: '' },
+    { name: '상인동', time: '', driver: '' },
+  ],
+  dropoff: [
+    { name: '반야월', time: '', driver: '' },
+    { name: '경산터미널', time: '', driver: '' },
+    { name: '둔산', time: '', driver: '' },
+    { name: '상인동', time: '', driver: '' },
+  ],
+};
+const transportCfg = () => S.config.find((x) => x.key === 'transport')?.value || DEFAULT_TRANSPORT;
+const TKIND = { pickup: ['P', '아침 픽업', '🌅'], dropoff: ['D', '오후 하차', '🌇'] };
+
+/** sundays 문서를 다른 필드는 그대로 두고 일부만 저장 */
+async function saveSunday(date, patch) {
+  const cur = { ...(S.sundays.find((x) => x.id === date) || {}) };
+  delete cur.id;
+  await store.set('sundays', date, { ...cur, ...patch, date });
+}
+
+/** 해당 주일, 해당 지점의 운전자 (주일별 지정 > 기본 운전자) */
+function driverFor(date, kind, point) {
+  const t = S.sundays.find((x) => x.id === date)?.transport || {};
+  const key = `${TKIND[kind][0]}:${point.name}`;
+  if (key in t) return { name: t[key], custom: true };
+  return { name: point.driver || '', custom: false };
+}
+const ridersFor = (kind, pointName) =>
+  activeMembers().filter((m) => m[kind] === pointName);
+
+function transportBlock(date, kind) {
+  const pts = transportCfg()[kind] || [];
+  if (!pts.length) return '';
+  const [, label, icon] = TKIND[kind];
+  return `<div class="tblock"><div class="tlabel">${icon} ${label}</div>
+    ${pts.map((pt) => {
+      const d = driverFor(date, kind, pt);
+      const riders = ridersFor(kind, pt.name);
+      return `<div class="tpt">
+        <div class="tname">${esc(pt.name)}${pt.time ? ` <span class="muted small">${esc(pt.time)}</span>` : ''}</div>
+        <div class="tdrv">${d.name ? `🚐 <b>${esc(d.name)}</b>${d.custom ? '' : ' <span class="muted tiny-t">기본</span>'}` : '<span class="miss">운전자 미정</span>'}</div>
+        ${riders.length ? `<div class="triders small muted">탑승 ${riders.length}: ${riders.map((m) => esc(m.name)).join(', ')}</div>` : ''}
+      </div>`;
+    }).join('')}</div>`;
+}
+
+function viewTransport() {
+  const { y, m } = ui.roles;
+  const sundays = sundaysOfMonth(y, m);
+  const count = {};
+  sundays.forEach((date) => ['pickup', 'dropoff'].forEach((kind) => (transportCfg()[kind] || []).forEach((pt) => {
+    driverFor(date, kind, pt).name.split(/\s*,\s*/).filter(Boolean).forEach((n) => { count[n] = (count[n] || 0) + 1; });
+  })));
+  const people = Object.entries(count).sort((a, b) => b[1] - a[1]);
+  const noPoint = activeMembers().filter((x) => !x.pickup && !x.dropoff).length;
+  return `
+    ${sundaySubTabs('transport')}
+    <div class="monthnav">
+      <button class="icon" data-act="sundayMonth" data-d="-1" aria-label="이전 달">◀</button>
+      <b>${y}년 ${m}월 차량</b>
+      <button class="icon" data-act="sundayMonth" data-d="1" aria-label="다음 달">▶</button>
+      <button class="ghost small" data-act="print">🖨</button>
+    </div>
+    <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 차량 운행표</h1>
+    ${sundays.map((date) => `<section class="card sunday ${date === nextSunday() ? 'cur' : ''}">
+      <div class="card-head"><h2>${fmt(date)}</h2><button class="ghost small" data-act="editTransport" data-date="${date}">운전자 지정</button></div>
+      <div class="tgrid">${transportBlock(date, 'pickup')}${transportBlock(date, 'dropoff')}</div>
+      ${S.sundays.find((x) => x.id === date)?.transportNote ? `<div class="note small">${esc(S.sundays.find((x) => x.id === date).transportNote)}</div>` : ''}
+    </section>`).join('')}
+    <section class="card">
+      <h2>${m}월 운행 횟수</h2>
+      ${people.length ? `<div class="chips">${people.map(([p, n]) => chip(`${p} ${n}`)).join('')}</div>` : empty('운전자가 정해지지 않았습니다')}
+    </section>
+    <section class="card">
+      <div class="small">지점·시간·기본 운전자는 <a href="#/settings">설정 → 차량 지점</a>에서 바꿉니다.
+      교인별 타는 곳·내리는 곳은 교인 정보에서 정합니다.${noPoint ? ` <span class="muted">(지점 미지정 교인 ${noPoint}명)</span>` : ''}</div>
+    </section>`;
+}
+
+function transportForm(date) {
+  const cfg = transportCfg();
+  const names = [...S.members].sort(byName).map((m) => m.name);
+  const fields = [];
+  const values = {};
+  ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
+    const name = `${kind}${i}`;
+    fields.push({ name, label: `${TKIND[kind][2]} ${TKIND[kind][1]} · ${pt.name}${pt.time ? ` (${pt.time})` : ''}`, type: 'datalist', options: names, placeholder: pt.driver ? `기본: ${pt.driver}` : '운전자 이름' });
+    values[name] = driverFor(date, kind, pt).name;
+  }));
+  fields.push({ name: 'transportNote', label: '차량 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
+  values.transportNote = S.sundays.find((x) => x.id === date)?.transportNote || '';
+  openForm({
+    title: `${fmtLong(date)} 차량`,
+    fields, values,
+    onSubmit: async (d) => {
+      const transport = {};
+      ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
+        const v = d[`${kind}${i}`];
+        if (v !== (pt.driver || '')) transport[`${TKIND[kind][0]}:${pt.name}`] = v; // 기본과 다를 때만 저장
+      }));
+      await saveSunday(date, { transport, transportNote: d.transportNote });
+    },
+  });
+}
+
+function transportSummary() {
+  const cfg = transportCfg();
+  const line = (pts) => pts.map((p) => `${esc(p.name)}${p.time ? ` ${esc(p.time)}` : ''}${p.driver ? ` (${esc(p.driver)})` : ''}`).join(' · ') || '없음';
+  return `<div class="small"><div>🌅 아침 픽업: ${line(cfg.pickup || [])}</div><div>🌇 오후 하차: ${line(cfg.dropoff || [])}</div></div>`;
+}
+
+function transportCfgForm() {
+  const cfg = transportCfg();
+  const toText = (pts) => pts.map((p) => [p.name, p.time, p.driver].join(', ').replace(/(, )+$/, '')).join('\n');
+  const parseLines = (t) => t.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((a) => a[0])
+    .map(([name, time = '', driver = '']) => ({ name, time, driver }));
+  openForm({
+    title: '차량 지점',
+    fields: [
+      { name: 'pickup', label: '🌅 아침 픽업 지점 — 한 줄에 하나: 지점, 시간, 기본 운전자', type: 'textarea', rows: 5, placeholder: '경산터미널, 09:20, 김OO\n둔산, 09:40\n상인동' },
+      { name: 'dropoff', label: '🌇 오후 하차 지점 — 한 줄에 하나: 지점, 시간, 기본 운전자', type: 'textarea', rows: 5, placeholder: '반야월, 15:00, 이OO\n경산터미널' },
+    ],
+    values: { pickup: toText(cfg.pickup || []), dropoff: toText(cfg.dropoff || []) },
+    onSubmit: ({ pickup, dropoff }) => store.set('config', 'transport', { key: 'transport', value: { pickup: parseLines(pickup), dropoff: parseLines(dropoff) } }),
+  });
 }
 
 /* ================= 역할 ================= */
@@ -691,6 +1073,7 @@ function viewRoles() {
   }));
   const people = Object.entries(count).sort((a, b) => b[1] - a[1]);
   return `
+    ${sundaySubTabs('roles')}
     <div class="monthnav">
       <button class="icon" data-act="rolesMonth" data-d="-1" aria-label="이전 달">◀</button>
       <b>${y}년 ${m}월 역할표</b>
@@ -739,6 +1122,18 @@ function viewSettings() {
         ${a.id === user.email ? chip('나') : `<button class="ghost small" data-act="removeAllowed" data-id="${esc(a.id)}">삭제</button>`}</li>`).join('')}</ul>
       <button class="ghost" data-act="addAllowed">＋ 봉사자 추가</button>
     </section>` : ''}
+
+    <section class="card">
+      <h2>주일 고정 일정</h2>
+      ${templateSummary()}
+      <button class="ghost small" data-act="editTemplate">수정</button>
+    </section>
+
+    <section class="card">
+      <h2>차량 지점</h2>
+      ${transportSummary()}
+      <button class="ghost small" data-act="editTransportCfg">수정</button>
+    </section>
 
     <section class="card">
       <h2>역할 종류</h2>
@@ -794,8 +1189,19 @@ async function sampleData() {
   const names = [['김은혜', '1구역', ['수어', '문자']], ['이소망', '1구역', ['수어', '영상통화']], ['박믿음', '2구역', ['수어', '필담']],
     ['최사랑', '2구역', ['구화', '문자']], ['정기쁨', '3구역', ['수어']], ['한평안', '3구역', ['수어', '영상통화']]];
   const ids = [];
+  if (!S.config.find((x) => x.key === 'transport')) {
+    await store.set('config', 'transport', { key: 'transport', value: {
+      pickup: [{ name: '경산터미널', time: '09:20', driver: '최사랑' }, { name: '둔산', time: '09:30', driver: '' }, { name: '상인동', time: '09:40', driver: '정기쁨' }],
+      dropoff: [{ name: '반야월', time: '', driver: '최사랑' }, { name: '경산터미널', time: '', driver: '최사랑' }, { name: '둔산', time: '', driver: '' }, { name: '상인동', time: '', driver: '정기쁨' }],
+    } });
+  }
   for (const [name, group, comm] of names) {
-    ids.push(await store.add('members', { name, group, comm, status: '출석', phone: '010-0000-0000', registered: '2024-03-03' }));
+    ids.push(await store.add('members', {
+      name, group, comm, status: '출석', phone: '010-0000-0000', registered: '2024-03-03',
+      birth: name === '김은혜' ? `1975-${pad(new Date().getMonth() + 1)}-15` : '',
+      pickup: ['경산터미널', '둔산', '상인동', '', '경산터미널', '상인동'][ids.length],
+      dropoff: ['경산터미널', '반야월', '상인동', '', '반야월', '둔산'][ids.length],
+    }));
   }
   for (let w = 0; w < 6; w++) {
     const d = addDays(lastSunday(), -7 * w);
@@ -804,7 +1210,10 @@ async function sampleData() {
   const s = nextSunday();
   await store.add('roles', { date: s, role: '통역', person: '이소망' });
   await store.add('roles', { date: s, role: '찬송', person: '김은혜' });
-  await store.add('roles', { date: s, role: '암송', person: '박믿음', note: '시편 23편' });
+  await store.add('roles', { date: s, role: '암송', person: '박믿음' });
+  await store.add('roles', { date: s, role: '설교', person: '담임목사' });
+  await store.add('roles', { date: s, role: '광고', person: '한평안' });
+  await store.set('sundays', s, { date: s, planned: true, details: { 찬송: '288장 예수를 나의 구주 삼고', 암송: '시편 23:1', 설교: '선한 목자 (요 10:11)' }, extras: ['환영회'], extraNote: '새가족 환영', meetNote: '성탄 행사 준비 점검' });
   await store.add('events', { title: '성탄 감사 예배', category: '예배', date: `${new Date().getFullYear()}-12-25`, time: '11:00', place: '본당' });
   await store.add('events', { title: '농인 수련회', category: '행사', date: addDays(today(), 20), endDate: addDays(today(), 21), place: '경주' });
   await store.add('events', { title: '이번 주 수어 찬양 연습', category: '공지', date: today(), note: '예배 후 2층 소예배실에서 모입니다.' });
@@ -915,6 +1324,16 @@ const ACTIONS = {
     render();
   },
 
+  editSunday: (el) => sundayForm(el.dataset.date),
+  editTemplate: () => templateForm(),
+  sundayMonth: (el) => ACTIONS.rolesMonth(el),
+  editTransport: (el) => transportForm(el.dataset.date),
+  editTransportCfg: () => transportCfgForm(),
+  gotoSunday: (el) => {
+    const d = parse(el.dataset.date);
+    Object.assign(ui.roles, { y: d.getFullYear(), m: d.getMonth() + 1 });
+    location.hash = '#/sunday';
+  },
   editRoleTypes: () => {
     const c = S.config.find((x) => x.key === 'roleTypes');
     openForm({
@@ -946,6 +1365,8 @@ const ACTIONS = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
+  const link = e.target.closest('a[href]');
+  if (link && el.contains(link) && link !== el) return; // 카드 안의 링크는 링크대로
   const fn = ACTIONS[el.dataset.act];
   if (fn) {
     e.preventDefault();
