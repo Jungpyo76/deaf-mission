@@ -44,6 +44,15 @@ function fixPem(k) {
   return `-----BEGIN ${m[1]}-----\n${body.match(/.{1,64}/g).join('\n')}\n-----END ${m[1]}-----\n`;
 }
 SA.private_key = fixPem(SA.private_key);
+try { crypto.createPrivateKey(SA.private_key); } catch {
+  // 키 내용은 보이지 않게, 모양만 알려 줌
+  const k = String(SA.private_key);
+  const body = (k.match(/-----BEGIN [A-Z ]+-----([\s\S]*?)-----END/) || [, ''])[1].replace(/[^A-Za-z0-9+/=]/g, '');
+  console.log(`서비스 계정의 개인 키가 손상되었습니다. 키 길이 ${k.length}자, BEGIN 표시 ${/-----BEGIN/.test(k) ? '있음' : '없음'}, END 표시 ${/-----END/.test(k) ? '있음' : '없음'}, 본문 ${body.length}자 (정상은 약 1600자 이상).`);
+  console.log(`JSON 항목: ${Object.keys(SA).join(', ')}`);
+  console.log('Firebase 콘솔 → 서비스 계정 → 새 비공개 키 생성으로 파일을 다시 받아, 파일 내용 전체를 그대로 붙여 넣어 주세요.');
+  process.exit(1);
+}
 const PID = SA.project_id;
 const DB = `https://firestore.googleapis.com/v1/projects/${PID}/databases/(default)/documents`;
 
