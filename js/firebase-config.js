@@ -16,4 +16,4 @@ export const firebaseConfig = {
 
 // 휴대폰 알림(웹 푸시)용 공개 키 — Firebase 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서 → "키 쌍 생성"
 // 비어 있으면 앱 안 알림만 동작합니다.
-export const vapidKey = "";
+export const vapidKey = "BFYDg74Y1D6KJBcQRQFdTMeld4BXDAo8JPET6pHQHp_fpZWNzVP2EHYqVwW0mhgxyijX7MHhgNyb6GuUwSlzrRI";
