@@ -511,7 +511,7 @@ await check('개명: ID로 연결된 역할은 새 이름으로 표시', async (
   assert(await visible(p, `[data-act="editRoleCell"][data-date="${d}"][data-role="설교"] >> text=가상개명`), '새 이름 아님');
   await p.context().close();
 });
-await check('나의 업무: ID로 내 역할·할 일만 (동명이인 다른 사람 제외)', async () => {
+await check('나의 할 일: ID로 내 역할·할 일만 (동명이인 다른 사람 제외)', async () => {
   const p = await open({ email: 'v@example.test', roles: ['viewer'], memberId: 'm1' }, '#/home');
   const d = await sunOf(p);
   await seed(p, (dd) => {
@@ -522,7 +522,7 @@ await check('나의 업무: ID로 내 역할·할 일만 (동명이인 다른 �
     f.data.minutes.push({ id: 'mn1', date: dd, title: '가상회의', todos: [{ text: '가상할일A', who: '가상성도1', whoIds: ['m1'] }, { text: '가상할일B', who: '가상성도1', whoIds: ['m5'] }] });
     ['members', 'roles', 'minutes'].forEach((c) => f.emit(c));
   }, d);
-  const card = p.locator('.card:has-text("나의 업무")');
+  const card = p.locator('.card:has-text("나의 할 일")');
   assert(await card.locator('text=암송').count() === 1, '내 역할 없음');
   assert(await card.locator('text=광고').count() === 0, '동명이인 역할이 보임');
   assert(await card.locator('text=가상할일A').count() === 1, '내 할 일 없음');

@@ -62,7 +62,7 @@
 | `sundays/{date}` | `transport[키]` | `transportIds[키]` |
 | `config/transport` 지점 | `driver` | `driverIds` |
 | `minutes/{id}.todos[]` | `who` | `whoIds` |
-| `allowed/{email}` | — | `memberId` — 계정 ↔ 성도 명단 본인 (관리자가 지정, 홈 '나의 업무') |
+| `allowed/{email}` | — | `memberId` — 계정 ↔ 성도 명단 본인 (관리자가 지정, 홈 '나의 할 일') |
 
 - 새로 저장하면 이름이 명단과 하나로 일치할 때만 ID를 붙입니다.
 - 동명이인은 입력 목록에서 `이름 · 구역`으로 골라야 연결됩니다. 그냥 이름만 쓰면 확인한 뒤 미확정(`null`)으로 저장합니다.
