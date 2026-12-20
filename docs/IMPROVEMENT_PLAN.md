@@ -21,7 +21,7 @@
 |---|---|---|---|
 | 0 | 진단·계획·회귀 기준 | docs/, tests/ | 진행 |
 | 1 보안 | 역할 모델, 규칙, 권한별 구독·화면 접근, 계정·역할 관리 화면, 마지막 관리자 보호 | firestore.rules, js/permissions.js, js/store.js, js/app.js, tests/rules | 진행 |
-| 2 데이터 | 출석 고유 키·트랜잭션·변경분 병합·충돌 안내·저장 상태, 중복 보고서, 백업 v2·가져오기 미리보기·안전 병합, 변경 이력(audit), 성도 논리 삭제(휴지통) | js/attendance.js, js/backup.js, js/app.js, js/store.js | 예정 |
+| 2 데이터 | 출석 고유 키·트랜잭션·변경분 병합·충돌 안내·저장 상태, 중복 보고서, 백업 v2·가져오기 미리보기·안전 병합, 변경 이력(audit), 성도 논리 삭제(휴지통) | js/attendance.js, js/backup.js, js/app.js, js/store.js | 완료(테스트 환경) |
 | 3 업무 | 홈 주일 대시보드, 나의 업무, 미배정·충돌 표시, memberId 연결(호환 유지) | js/app.js | 예정 |
 | 4 안정성 | SW 캐시 정책·업데이트 안내, 알림 중복 방지 키·실패 구분·익명 로그·민감 본문 제외·비활성 계정 중지 | sw.js, tools/notify.mjs | 예정 |
 | 5 UI/QA | 로그인 중앙 정렬, 글자·터치 영역, 인쇄, 해상도별 점검 | css, index.html | 예정 |
