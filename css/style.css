@@ -387,7 +387,7 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
   }
   body[data-page] main > .card { margin: 0; }
   main > .seg, main > .monthnav, main > .filters, main > .banner, main > .quick, main > .back,
-  main > .searchbar, main > p, main > h1, main > .table-wrap, main > .card.wide, main > .card.fixed { grid-column: 1 / -1; }
+  main > .searchbar, main > p, main > h1, main > .table-wrap, main > .card.wide, main > .card.fixed, main > .home-top { grid-column: 1 / -1; }
   .seg { max-width: 520px; }
   .quick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .members { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -485,3 +485,18 @@ label.radio input { width: auto; flex: none; margin: 0; min-height: 0; }
 label.radio { justify-content: flex-start; text-align: left; }
 .att-state:empty { display: none; }
 .att-state { margin-top: 4px; }
+/* 홈: 주일 준비 */
+.home-top { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.home-top .seg { margin: 0; }
+.home-top .seg button { min-height: 44px; border: 0; background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
+.home-top .seg button.on { background: #fff; color: var(--c); }
+.go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 10px; }
+.go-row button { min-height: 44px; }
+.ready li { align-items: center; gap: 8px; }
+.ready li.warn { color: var(--bad); }
+.ready li .btnlike { min-height: 36px; }
+.ok-text { color: #2e7d32; font-weight: 600; }
+.dbl { color: #a15c00; font-weight: 600; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media print { .home-top, .go-row { display: none !important; } }
+@media (min-width: 900px) { .home-top { flex-direction: row; align-items: center; justify-content: space-between; } .home-top .seg { flex: 0 1 520px; } }

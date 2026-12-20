@@ -132,6 +132,7 @@ test('일정·설정: 모두 열람, 쓰기는 관리자·운영만', async () =
 test('수송 담당: 주일 수송 필드·수송 지점만 수정 가능', async () => {
   const db = as('bus@test.dev');
   await assertSucceeds(updateDoc(doc(db, 'sundays', '2027-01-03'), { transport: { 'P:둔산': '가상' }, transportTimes: {} }));
+  await assertSucceeds(updateDoc(doc(db, 'sundays', '2027-01-03'), { transport: { 'P:둔산': '가상' }, transportIds: { 'P:둔산': ['m1'] } }));
   await assertSucceeds(setDoc(doc(db, 'sundays', '2027-01-10'), { date: '2027-01-10', transport: {} }));
   await assertFails(updateDoc(doc(db, 'sundays', '2027-01-03'), { planned: false }));
   await assertSucceeds(updateDoc(doc(db, 'config', 'transport'), { value: { pickup: [] } }));

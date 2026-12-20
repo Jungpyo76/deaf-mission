@@ -1,6 +1,7 @@
 import * as store from './store.js';
 import { ROLES, ROLE_LABEL, rolesOf, isEnabled, can, readableCols, canView, keepsAdmin } from './permissions.js';
 import { serviceKey, findSession, mergeAttendance, duplicateReport } from './attendance.js';
+import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, linkReport, readiness } from './people.js';
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
 const PRESETS = [PRESET_2027];
@@ -45,6 +46,7 @@ const ui = {
   sched: { catOpen: (() => { try { return !!localStorage.getItem('dm_ui_catopen'); } catch { return false; } })(), only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일 말씀' },
+  home: { next: false },
 };
 
 function loadCats() {
@@ -60,6 +62,20 @@ const $title = document.getElementById('title');
 
 const memberById = (id) => S.members.find((m) => m.id === id) || TRASH.members.find((m) => m.id === id);
 const memberName = (id) => memberById(id)?.name || '(삭제된 성도)';
+/** 삭제된 성도 포함 (ID → 현재 이름) */
+const allMembers = () => [...S.members, ...TRASH.members];
+/** 담당자 입력 목록: 동명이인은 "이름 · 구역"으로 구별 */
+const memberOptions = () => [...S.members].sort(byName).map((m) => labelOf(m, S.members));
+/** 저장된 이름·ID → 입력란에 보여 줄 값 (ID가 있으면 구별 가능한 표시 이름) */
+const toInput = (names, ids) => (names || []).map((n, i) => { const m = ids?.[i] && memberById(ids[i]); return m ? labelOf(m, S.members) : n; }).join(', ');
+const shown = (text, ids) => displayNames(splitNames(text), ids, allMembers());
+const cancelled = () => Object.assign(new Error('취소'), { cancel: true });
+/** 동명이인이 있으면 확인 */
+async function confirmPeople(rm) {
+  if (rm.ambiguous.length && !await ask(`동명이인이 있습니다: ${rm.ambiguous.join(', ')}\n목록에서 '이름 · 구역'으로 고르면 정확히 연결됩니다.\n이대로(연결 미확정) 저장할까요?`, '그대로 저장')) throw cancelled();
+}
+/** 내 성도 명단 항목 (관리자가 계정에 연결) */
+const me = () => (user?.memberId ? memberById(user.memberId) : null);
 const roleTypes = () => {
   const c = S.config.find((x) => x.key === 'roleTypes');
   return c?.value?.length ? c.value : DEFAULT_ROLES;
@@ -87,6 +103,7 @@ async function boot() {
     if (!user || user.local) return;
     if (!acct || !isEnabled(acct)) return revoke(acct ? 'disabled' : 'denied');
     const next = rolesOf(acct);
+    if ((acct.memberId || '') !== (user.memberId || '')) { user = { ...user, memberId: acct.memberId || '' }; scheduleRender(); }
     if (next.join() !== rolesOf(user).join()) {
       user = { ...user, roles: next, name: acct.name || user.name };
       stopSubs();
@@ -261,7 +278,7 @@ const ACT_PERM = {
   editOrg: 'schedule.write', editRoleTypes: 'schedule.write',
   editTransport: 'transport.write', editTransportCfg: 'transport.write',
   addAllowed: 'accounts.manage', removeAllowed: 'accounts.manage', editAccount: 'accounts.manage', toggleAccount: 'accounts.manage',
-  exportData: 'backup', showAudit: 'audit.read', restoreMember: 'members.write', restoreAtt: 'attendance.delete',
+  exportData: 'backup', showAudit: 'audit.read', restoreMember: 'members.write', restoreAtt: 'attendance.delete', linkPeople: 'schedule.write',
 };
 const actAllowed = (act) => !ACT_PERM[act] || can(user, ACT_PERM[act]);
 /** 권한 없는 버튼 숨기기, 권한 없는 화면 링크 숨기기 */
@@ -376,6 +393,7 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
       closeModal();
       toast('저장했습니다');
     } catch (err) {
+      if (err?.cancel) return; // 사용자가 확인 창에서 취소 → 입력 화면 유지
       console.error(err);
       toast('저장 실패: ' + err.message);
     }
@@ -457,16 +475,74 @@ $modal.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$modal.hidden) closeModal(); });
 
 /* ================= 홈 ================= */
+/** 선택한 주일의 준비 상태 — 실제 기록으로만 계산 */
+function sundayReadiness(date) {
+  const T = tpl();
+  const p = sundayPlan(date);
+  const persons = Object.fromEntries(T.worshipOrder.map((o) => [o, splitNames(personsFor(date, o))]));
+  const transport = ['pickup', 'dropoff'].flatMap((kind) => (transportCfg()[kind] || []).map((pt) => ({ label: `${TKIND[kind][1]} ${pt.name}`, driver: driverFor(date, kind, pt).name })));
+  return readiness({ off: p.off, order: T.worshipOrder, persons, entries: roleEntries(date), transport, todos: openTodos(), today: today() });
+}
+
+/** 나의 업무: 앞으로 4주 역할·운전, 내 회의 할 일 (계정에 성도 명단 연결 필요) */
+function myWork() {
+  const m = me();
+  if (!m) return null;
+  const t = today();
+  const until = addDays(t, 28);
+  const roles = S.roles.filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
+    .sort(byDate).map((r) => ({ date: r.date, text: `${r.role}${r.note ? ` · ${r.note}` : ''}`, link: '#/roles' }));
+  const drives = [0, 7, 14, 21].map((n) => addDays(nextSunday(), n)).flatMap((date) => ['pickup', 'dropoff'].flatMap((kind) =>
+    (transportCfg()[kind] || []).filter((pt) => { const d = driverFor(date, kind, pt); return isMine(d.names, d.ids, m); })
+      .map((pt) => ({ date, text: `🚐 ${TKIND[kind][1]} ${pt.name}${timeFor(date, kind, pt).time ? ` ${timeFor(date, kind, pt).time}` : ''}`, link: '#/transport' }))));
+  const todos = openTodos().filter((x) => isMine(splitNames(x.who), x.whoIds, m));
+  return { items: [...roles, ...drives].sort(byDate), todos };
+}
+
 function viewHome() {
   const t = today();
+  const sun = addDays(nextSunday(), ui.home.next ? 7 : 0);
   const notices = S.events.filter((e) => e.category === '공지').sort(byDate).reverse().slice(0, 3);
   const week = [0, 1, 2, 3, 4, 5, 6].flatMap((i) => [...sundayDigest(addDays(t, i)), ...weeklyOn(addDays(t, i))]);
-  const upcoming = [...allEvents().filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t), ...week].sort(byDate).slice(0, 6);
-  const sun = nextSunday();
+  const upcoming = [...allEvents().filter((e) => e.category !== '공지' && (e.endDate || e.date) >= t && e.date <= addDays(t, 6)), ...week].sort(byDate);
   const lastAtt = [...S.attendance].sort(byDate).reverse()[0];
   const recentVisits = [...S.visits].sort(byDate).reverse().slice(0, 3);
+  const ready = sundayReadiness(sun);
+  const mine = myWork();
+  const todos = openTodos();
+  const isToday = sun === t;
 
   return `
+    <div class="home-top">
+      <div><b>${fmtLong(t)}</b>${isToday ? ' · <span class="ok-text">오늘은 주일입니다</span>' : ''}</div>
+      <div class="seg" role="group" aria-label="주일 고르기">
+        <button class="${ui.home.next ? '' : 'on'}" data-act="homeSun" data-v="0" aria-pressed="${!ui.home.next}">${isToday && !ui.home.next ? '오늘' : '이번 주일'} ${fmt(addDays(nextSunday(), 0))}</button>
+        <button class="${ui.home.next ? 'on' : ''}" data-act="homeSun" data-v="1" aria-pressed="${!!ui.home.next}">다음 주일 ${fmt(addDays(nextSunday(), 7))}</button>
+      </div>
+    </div>
+
+    ${sundayCard(sun, true)}
+
+    <section class="card">
+      <div class="card-head"><h2>🧭 ${fmt(sun)} 준비 상태</h2></div>
+      ${ready.length ? `<ul class="list ready">${ready.map((r) => `<li class="row ${r.level}"><span aria-hidden="true">${r.level === 'warn' ? '⚠️' : 'ℹ️'}</span>
+        <div class="grow">${esc(r.text)}</div><a href="${r.link}" class="ghost small btnlike" data-act="homeGo" data-to="${r.link.slice(2)}" data-date="${sun}">확인</a></li>`).join('')}</ul>`
+        : '<p class="ok-text">✔ 담당·운전자가 모두 정해졌고, 기한 지난 할 일이 없습니다.</p>'}
+      <div class="go-row">
+        <button class="ghost" data-act="homeGo" data-to="attendance" data-date="${sun}" data-perm="attendance.read">✅ 출석 체크</button>
+        <button class="ghost" data-act="homeGo" data-to="roles" data-date="${sun}">📋 역할표</button>
+        <button class="ghost" data-act="homeGo" data-to="transport" data-date="${sun}">🚐 수송</button>
+        <button class="ghost" data-act="homeGo" data-to="minutes" data-date="${sun}">📝 회의록</button>
+      </div>
+    </section>
+
+    ${mine ? `<section class="card">
+      <div class="card-head"><h2>🙋 나의 업무 <span class="muted small">앞으로 4주</span></h2></div>
+      ${mine.items.length || mine.todos.length ? `<ul class="list">
+        ${mine.items.map((x) => `<li class="row"><div class="date-badge">${fmt(x.date)}</div><div class="grow">${esc(x.text)}</div><a class="more" href="${x.link}">보기</a></li>`).join('')}
+        ${mine.todos.map((x) => todoLi(x, true)).join('')}</ul>` : '<p class="small muted">맡은 역할·운전·할 일이 없습니다.</p>'}
+    </section>` : store.mode === 'firebase' ? `<p class="small muted center">계정이 성도 명단과 연결되면 '나의 업무'가 여기에 표시됩니다 (관리자에게 요청).</p>` : ''}
+
     <section class="card">
       <div class="card-head"><h2>📢 공지</h2><a href="#/schedule" class="more">전체</a></div>
       ${notices.length ? notices.map((n) => `
@@ -478,34 +554,25 @@ function viewHome() {
       <button class="ghost small" data-act="addNotice">＋ 공지 쓰기</button>
     </section>
 
-    ${sundayCard(sun, true)}
-
     <section class="card">
-      <div class="card-head"><h2>📅 다가오는 일정</h2><a href="#/schedule" class="more">달력</a></div>
-      ${upcoming.length ? `<ul class="list">${upcoming.map(eventLi).join('')}</ul>` : empty('예정된 일정이 없습니다')}
+      <div class="card-head"><h2>📅 앞으로 7일</h2><a href="#/schedule" class="more">달력</a></div>
+      ${upcoming.length ? `<ul class="list">${upcoming.map(eventLi).join('')}</ul>` : empty('7일 안에 예정된 일정이 없습니다')}
     </section>
 
-    ${openTodos().length ? `<section class="card">
-      <div class="card-head"><h2>📌 회의 할 일 ${openTodos().length}</h2><a href="#/minutes" class="more">회의록</a></div>
-      <ul class="list">${openTodos().slice(0, 4).map((t) => todoLi(t, true)).join('')}</ul>
+    ${todos.length ? `<section class="card">
+      <div class="card-head"><h2>📌 회의 할 일 ${todos.length}</h2><a href="#/minutes" class="more">회의록</a></div>
+      <ul class="list">${todos.slice(0, 4).map((x) => todoLi(x, true)).join('')}</ul>
     </section>` : ''}
 
     <section class="card" data-perm="attendance.read">
-      <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/attendance" class="more">출석 체크</a></div>
+      <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/stats" class="more">통계</a></div>
       ${lastAtt ? `<p><b>${fmt(lastAtt.date)} ${esc(lastAtt.service)}</b> · 성도 ${(lastAtt.present || []).length}명${lastAtt.guests ? ` + 방문 ${lastAtt.guests}명` : ''}</p>` : empty('출석 기록이 없습니다')}
     </section>
 
     <section class="card" data-perm="visits.read">
       <div class="card-head"><h2>🏠 최근 심방·상담</h2><a href="#/visits" class="more">전체</a></div>
-      ${recentVisits.length ? `<ul class="list">${recentVisits.map(visitLi).join('')}</ul>` : empty('기록이 없습니다')}
-    </section>
-
-    <div class="quick">
-      <a href="#/members" class="qbtn">👥<span>성도 ${S.members.length}명</span></a>
-      <a href="#/attendance" class="qbtn">✅<span>출석 체크</span></a>
-      <a href="#/visits" class="qbtn">🏠<span>심방 기록</span></a>
-      <a href="#/settings" class="qbtn">⚙️<span>설정</span></a>
-    </div>`;
+      ${recentVisits.length ? `<ul class="list">${recentVisits.map((v) => visitLi(v)).join('')}</ul>` : empty('기록이 없습니다')}
+    </section>`;
 }
 
 /* ================= 성도 ================= */
@@ -1382,7 +1449,9 @@ function sundayPlan(date) {
 const birthdaysIn = (month) => S.members
   .filter((m) => m.birth && m.status !== '이사·전출' && parse(m.birth).getMonth() + 1 === month)
   .sort((a, b) => parse(a.birth).getDate() - parse(b.birth).getDate());
-const personsFor = (date, role) => S.roles.filter((r) => r.date === date && r.role === role).map((r) => r.person).filter(Boolean).join(', ');
+const personsFor = (date, role) => S.roles.filter((r) => r.date === date && r.role === role).flatMap((r) => shown(r.person, r.personIds)).join(', ');
+/** 그날 역할 배정 (겸임 점검용) */
+const roleEntries = (date) => S.roles.filter((r) => r.date === date).map((r) => ({ id: r.id, role: r.role, names: shown(r.person, r.personIds), ids: r.personIds || [] }));
 
 function sundayCard(date, compact = false) {
   const T = tpl();
@@ -1623,8 +1692,9 @@ async function saveSunday(date, patch) {
 function driverFor(date, kind, point) {
   const t = S.sundays.find((x) => x.id === date)?.transport || {};
   const key = `${TKIND[kind][0]}:${point.name}`;
-  if (key in t) return { name: t[key], custom: true };
-  return { name: point.driver || '', custom: false };
+  const ids = S.sundays.find((x) => x.id === date)?.transportIds || {};
+  if (key in t) return { name: shown(t[key], ids[key]).join(', '), names: splitNames(t[key]), ids: ids[key] || [], custom: true };
+  return { name: shown(point.driver, point.driverIds).join(', '), names: splitNames(point.driver), ids: point.driverIds || [], custom: false };
 }
 /** 해당 주일, 해당 지점의 시간 (주일별 변경 > 기본 시간) */
 function timeFor(date, kind, point) {
@@ -1687,14 +1757,15 @@ function viewTransport() {
 
 function transportForm(date) {
   const cfg = transportCfg();
-  const names = [...S.members].sort(byName).map((m) => m.name);
+  const names = memberOptions();
   const fields = [];
   const values = {};
   ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
     const name = `${kind}${i}`;
     fields.push({ name, label: `${TKIND[kind][2]} ${TKIND[kind][1]} · ${pt.name} 운전자`, type: 'datalist', options: names, placeholder: pt.driver ? `기본: ${pt.driver}` : '운전자 이름' });
     fields.push({ name: `${name}t`, label: `${pt.name} 시간${pt.time ? ` (평소 ${pt.time})` : ''}`, type: 'time' });
-    values[name] = driverFor(date, kind, pt).name;
+    const dr = driverFor(date, kind, pt);
+    values[name] = toInput(dr.names, dr.ids);
     values[`${name}t`] = timeFor(date, kind, pt).time;
   }));
   fields.push({ name: 'transportNote', label: '수송 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
@@ -1704,15 +1775,20 @@ function transportForm(date) {
     fields, values,
     onSubmit: async (d) => {
       const transport = {};
+      const transportIds = {};
       const transportTimes = {};
+      const amb = [];
       ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
         const key = `${TKIND[kind][0]}:${pt.name}`;
-        const v = d[`${kind}${i}`];
+        const rm = resolveMany(d[`${kind}${i}`], S.members);
+        const v = rm.names.join(', ');
         const t = d[`${kind}${i}t`];
-        if (v !== (pt.driver || '')) transport[key] = v; // 기본과 다를 때만 저장
+        amb.push(...rm.ambiguous);
+        if (v !== splitNames(pt.driver).join(', ')) { transport[key] = v; transportIds[key] = rm.ids; } // 기본과 다를 때만 저장
         if (t && t !== (pt.time || '')) transportTimes[key] = t;
       }));
-      await saveSunday(date, { transport, transportTimes, transportNote: d.transportNote });
+      await confirmPeople({ ambiguous: [...new Set(amb)] });
+      await saveSunday(date, { transport, transportIds, transportTimes, transportNote: d.transportNote });
     },
   });
 }
@@ -1727,7 +1803,7 @@ function transportCfgForm() {
   const cfg = transportCfg();
   const toText = (pts) => pts.map((p) => [p.name, p.time, p.driver].join(', ').replace(/(, )+$/, '')).join('\n');
   const parseLines = (t) => t.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((a) => a[0])
-    .map(([name, time = '', driver = '']) => ({ name, time, driver }));
+    .map(([name, time = '', driver = '']) => ({ name, time, driver, driverIds: resolveMany(driver, S.members).ids }));
   openForm({
     title: '수송 지점',
     fields: [
@@ -1741,7 +1817,7 @@ function transportCfgForm() {
 
 /* ================= 역할 ================= */
 function roleForm(r, preset = {}) {
-  const names = [...S.members].sort(byName).map((m) => m.name);
+  const names = memberOptions();
   openForm({
     title: r ? '역할 수정' : '역할 배정',
     fields: [
@@ -1750,8 +1826,17 @@ function roleForm(r, preset = {}) {
       { name: 'person', label: '맡은 사람', type: 'datalist', options: names, required: true, placeholder: '이름 (여러 명은 쉼표로)' },
       { name: 'note', label: '메모', placeholder: '예: 찬송가 288장, 시편 23편' },
     ],
-    values: r || { date: nextSunday(), role: roleTypes()[0], ...preset },
-    onSubmit: (d) => (r ? db.update('roles', r.id, d) : db.add('roles', d)),
+    values: r ? { ...r, person: toInput(splitNames(r.person), r.personIds) } : { date: nextSunday(), role: roleTypes()[0], ...preset },
+    onSubmit: async (d) => {
+      const rm = resolveMany(d.person, S.members);
+      await confirmPeople(rm);
+      // 같은 날 다른 역할과 겹치면(겸임) 확인 — 의도한 겸임은 허용
+      const mineE = { role: d.role, names: rm.names, ids: rm.ids };
+      const dbl = doubleBooked([...roleEntries(d.date).filter((e) => !r || e.id !== r.id), mineE]).filter((x) => x.roles.includes(d.role));
+      if (dbl.length && !await ask(`같은 날 이미 다른 역할을 맡은 사람이 있습니다:\n${dbl.map((x) => `${x.who} — ${x.roles.join(', ')}`).join('\n')}\n겸임으로 배정할까요?`, '겸임 배정')) throw cancelled();
+      const data = { ...d, person: rm.names.join(', '), personIds: rm.ids };
+      return r ? db.update('roles', r.id, data) : db.add('roles', data);
+    },
     onDelete: r ? () => db.remove('roles', r.id) : null,
   });
 }
@@ -1764,9 +1849,10 @@ function viewRoles() {
   const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
   const t = today();
   const count = {};
-  monthRoles.forEach((r) => (r.person || '').split(/\s*,\s*/).filter(Boolean).forEach((p) => {
+  monthRoles.forEach((r) => shown(r.person, r.personIds).forEach((p) => {
     count[p] = (count[p] || 0) + 1;
   }));
+  const dblOf = Object.fromEntries(dates.map((d) => [d, new Set(doubleBooked(roleEntries(d)).map((x) => x.who))]));
   const people = Object.entries(count).sort((a, b) => b[1] - a[1]);
   return `
     ${sundaySubTabs('roles')}
@@ -1785,12 +1871,12 @@ function viewRoles() {
           ${types.map((rt) => {
             const rs = monthRoles.filter((r) => r.date === d && r.role === rt);
             return `<td class="tap" data-act="editRoleCell" data-date="${d}" data-role="${esc(rt)}">
-              ${rs.length ? rs.map((r) => `<div>${esc(r.person)}</div>${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
+              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
           }).join('')}
         </tr>`).join('')}</tbody>
       </table>
     </div>
-    <p class="muted small center">칸을 누르면 배정·수정할 수 있습니다. 주일이 아닌 날은 ＋ 버튼으로 추가하세요.</p>
+    <p class="muted small center">칸을 누르면 배정·수정할 수 있습니다. 주일이 아닌 날은 ＋ 버튼으로 추가하세요. ⚠ = 같은 날 다른 역할도 맡음(겸임)</p>
     <section class="card">
       <h2>${m}월 섬김 횟수</h2>
       ${people.length ? `<div class="chips">${people.map(([p, n]) => chip(`${p} ${n}`)).join('')}</div>` : empty('아직 배정이 없습니다')}
@@ -1808,12 +1894,14 @@ const volunteerNames = () => S.members.filter((m) => !isDeaf(m) && m.status !== 
 const allOn = (day) => [...regularOn(day), ...allEvents().filter((e) => e.category !== '공지' && onDay(e, day))].sort(byDate);
 const MEETING_RE = /회의|모임|교제|협의|위원/;
 const guessKind = (title = '') => MEETING_KINDS.find((k) => title.includes(k)) || (/회의/.test(title) ? '임원 회의' : '기타');
-const todoLine = (t) => [t.text, t.who || (t.due ? '-' : ''), t.due].filter(Boolean).join(' / ');
+const todoLine = (t) => [t.text, toInput(splitNames(t.who), t.whoIds) || (t.due ? '-' : ''), t.due].filter(Boolean).join(' / ');
 function parseTodos(text, old = []) {
   return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
     const [t, who = '', due = ''] = l.split('/').map((x) => x.trim());
     const prev = old.find((o) => o.text === t);
-    return { text: t, who: who === '-' ? '' : who, due, done: !!prev?.done };
+    const w = who === '-' ? '' : who;
+    const rm = resolveMany(w, S.members);
+    return { text: t, who: rm.names.join(', '), whoIds: rm.ids, due, done: !!prev?.done };
   });
 }
 const openTodos = () => S.minutes.flatMap((mn) => (mn.todos || []).map((t, i) => ({ ...t, i, mn }))).filter((t) => !t.done)
@@ -1868,7 +1956,7 @@ function minuteLi(mn) {
 const todoLi = (t, withSrc = false) => `<li class="row todo ${t.done ? 'done' : ''}">
   <button class="tick" data-act="toggleTodo" data-id="${t.mn.id}" data-i="${t.i}" aria-pressed="${!!t.done}" aria-label="완료 표시">${t.done ? '✓' : ''}</button>
   <div class="grow"><div>${esc(t.text)}</div>
-    <div class="muted small">${esc([t.who, t.due && `~${fmt(t.due)}`].filter(Boolean).join(' · '))}${withSrc ? ` · <a href="#/minute/${t.mn.id}">${esc(fmt(t.mn.date))} ${esc(t.mn.title || '')}</a>` : ''}</div></div></li>`;
+    <div class="muted small">${esc([shown(t.who, t.whoIds).join(', '), t.due && `~${fmt(t.due)}`].filter(Boolean).join(' · '))}${t.due && !t.done && t.due < today() ? ' <b class="warn-text">기한 지남</b>' : ''}${withSrc ? ` · <a href="#/minute/${t.mn.id}">${esc(fmt(t.mn.date))} ${esc(t.mn.title || '')}</a>` : ''}</div></div></li>`;
 
 function viewMinutes() {
   const kind = ui.minKind || '전체';
@@ -2128,6 +2216,7 @@ function viewSettings() {
     </section>
 
     ${dupCard()}
+    ${linkCard()}
     ${trashCard()}
     ${can(user, 'audit.read') ? `<section class="card">
       <h2>변경 이력</h2>
@@ -2171,7 +2260,7 @@ function accountsCard() {
       <ul class="list">${list.map((a) => `
         <li class="row ${isEnabled(a) ? '' : 'off'}"><div class="grow">
           <div>${esc(a.name || '(이름 없음)')} ${a.id === user.email ? chip('나') : ''} ${isEnabled(a) ? '' : chip('중지됨', 'warn')}</div>
-          <div class="muted small">${esc(a.id)}</div>
+          <div class="muted small">${esc(a.id)}${a.memberId && memberById(a.memberId) ? ` · 명단: ${esc(memberById(a.memberId).name)}` : ''}</div>
           <div class="chips">${rolesOf(a).map((r) => chip(ROLE_LABEL[r] || r, 'tiny')).join('')}${Array.isArray(a.roles) && a.roles.length ? '' : ' <span class="muted small">(역할 미지정 → 일반 열람)</span>'}</div>
         </div>
         <button class="ghost small" data-act="editAccount" data-id="${esc(a.id)}">권한</button></li>`).join('')}</ul>
@@ -2195,13 +2284,15 @@ function accountForm(acct) {
       { name: 'roles', label: '업무 권한 (여러 개 가능)', type: 'checks', options: ROLES.map((r) => ({ value: r.key, label: r.label })),
         help: '관리자·심방 담당은 민감 정보를 볼 수 있습니다. 꼭 필요한 사람에게만 주세요.' },
       { name: 'enabled', label: '사용 상태', type: 'select', options: [{ value: 'on', label: '사용' }, { value: 'off', label: '중지 (로그인해도 들어올 수 없음)' }] },
+      { name: 'memberId', label: '성도 명단의 본인 (홈 \'나의 업무\'에 사용)', type: 'select',
+        options: [{ value: '', label: '연결 안 함' }, ...[...S.members].sort(byName).map((m) => ({ value: m.id, label: labelOf(m, S.members) }))] },
     ],
-    values: { name: acct.name || '', roles: rolesOf(acct), enabled: isEnabled(acct) ? 'on' : 'off' },
-    onSubmit: async ({ name, roles, enabled }) => {
-      const next = { name, roles: roles.length ? roles : ['viewer'], enabled: enabled === 'on' };
+    values: { name: acct.name || '', roles: rolesOf(acct), enabled: isEnabled(acct) ? 'on' : 'off', memberId: acct.memberId || '' },
+    onSubmit: async ({ name, roles, enabled, memberId }) => {
+      const next = { name, roles: roles.length ? roles : ['viewer'], enabled: enabled === 'on', memberId };
       guardAdmin(id, next);
       const before = rolesOf(acct);
-      if (next.roles.includes('admin') && !before.includes('admin') && !await ask(`${id} 계정에 관리자 권한(계정·백업 관리)을 줄까요?`)) throw new Error('취소했습니다');
+      if (next.roles.includes('admin') && !before.includes('admin') && !await ask(`${id} 계정에 관리자 권한(계정·백업 관리)을 줄까요?`)) throw cancelled();
       await db.update('allowed', id, { ...next, updatedBy: user.email, updatedAt: Date.now() });
     },
     onDelete: id === user.email ? null : async () => {
@@ -2223,6 +2314,71 @@ function dupCard() {
         <div class="small muted">${g.docs.map((d) => `${esc(d.service)} ${d.count}명${d.guests ? `+${d.guests}` : ''}${d.fixedId ? ' (새 방식)' : ''}`).join(' · ')}</div></li>`).join('')}</ul>`
     : '<p class="small">✔ 중복된 출석 기록이 없습니다.</p>'}
   </section>`;
+}
+
+/* ---- 담당자 연결 점검: 이름만 있는 예전 기록 → 성도 ID (동명이인 자동 확정 없음) ---- */
+function linkItems() {
+  const items = [];
+  S.roles.forEach((r) => items.push({ ref: { col: 'roles', id: r.id }, label: `역할표 ${fmt(r.date)} ${r.role}`, names: splitNames(r.person), ids: r.personIds }));
+  S.sundays.forEach((d) => Object.entries(d.transport || {}).forEach(([key, v]) =>
+    items.push({ ref: { col: 'sundays', id: d.id, key }, label: `수송 ${fmt(d.id)} ${key.slice(2)}`, names: splitNames(v), ids: d.transportIds?.[key] })));
+  ['pickup', 'dropoff'].forEach((kind) => (transportCfg()[kind] || []).forEach((pt, i) =>
+    items.push({ ref: { col: 'config', kind, i }, label: `기본 운전자 ${pt.name}`, names: splitNames(pt.driver), ids: pt.driverIds })));
+  S.minutes.forEach((mn) => (mn.todos || []).forEach((t, i) =>
+    items.push({ ref: { col: 'minutes', id: mn.id, i }, label: `회의 할 일 ${fmt(mn.date)} ${t.text}`, names: splitNames(t.who), ids: t.whoIds })));
+  return items;
+}
+function linkCard() {
+  if (!can(user, 'schedule.write')) return '';
+  const items = linkItems();
+  const rep = linkReport(items, S.members);
+  const amb = [...new Set(rep.ambiguous.map((x) => x.name))];
+  const ext = [...new Set(rep.external.map((x) => x.name))];
+  return `<section class="card">
+    <h2>담당자 연결 점검</h2>
+    <p class="muted small">역할표·수송·회의 할 일의 담당자를 성도 명단과 연결하면, 이름이 바뀌거나 같은 이름이 있어도 정확히 집계됩니다.</p>
+    <ul class="small">
+      <li>연결됨 ${rep.linked}건</li>
+      <li>명단과 하나로 일치 → 연결 가능 <b>${rep.linkable.length}건</b></li>
+      <li>동명이인이라 직접 골라야 함 ${amb.length ? `<b class="warn-text">${rep.ambiguous.length}건</b> (${amb.map(esc).join(', ')}) — 해당 칸을 열어 '이름 · 구역'으로 다시 고르세요` : '0건'}</li>
+      <li>명단에 없는 이름(외부 설교자 등, 그대로 둠) ${ext.length ? `${rep.external.length}건 (${ext.slice(0, 8).map(esc).join(', ')}${ext.length > 8 ? ' …' : ''})` : '0건'}</li>
+    </ul>
+    ${rep.linkable.length ? '<button class="ghost" data-act="linkPeople">연결 가능한 기록 미리보기·연결</button>' : ''}
+  </section>`;
+}
+async function linkPeople() {
+  const items = linkItems();
+  const rep = linkReport(items, S.members);
+  if (!rep.linkable.length) return;
+  const label = new Map(items.map((x) => [x.ref, x]));
+  const preview = rep.linkable.slice(0, 12).map((l) => { const it = label.get(l.ref); return `· ${it.label}: ${it.names.join(', ')}`; }).join('\n');
+  if (!await ask(`이름이 명단과 하나로 일치하는 ${rep.linkable.length}건에 성도 ID를 붙입니다. 이름·내용은 바뀌지 않습니다.\n${preview}${rep.linkable.length > 12 ? '\n…' : ''}\n연결할까요?`, '연결')) return;
+  let ok = 0; let fail = 0;
+  const run = async (fn) => { try { await fn(); ok++; } catch { fail++; } };
+  const by = (col) => rep.linkable.filter((l) => l.ref.col === col);
+  for (const l of by('roles')) await run(() => db.update('roles', l.ref.id, { personIds: l.ids }, 'roles.link'));
+  const sunGroups = {};
+  by('sundays').forEach((l) => { (sunGroups[l.ref.id] ||= []).push(l); });
+  for (const [id, ls] of Object.entries(sunGroups)) {
+    const cur = S.sundays.find((x) => x.id === id)?.transportIds || {};
+    await run(() => db.update('sundays', id, { transportIds: { ...cur, ...Object.fromEntries(ls.map((l) => [l.ref.key, l.ids])) } }, 'sundays.link'));
+  }
+  if (by('config').length) {
+    const cfg = JSON.parse(JSON.stringify(transportCfg()));
+    by('config').forEach((l) => { cfg[l.ref.kind][l.ref.i].driverIds = l.ids; });
+    await run(() => db.set('config', 'transport', { key: 'transport', value: cfg }));
+  }
+  const minGroups = {};
+  by('minutes').forEach((l) => { (minGroups[l.ref.id] ||= []).push(l); });
+  for (const [id, ls] of Object.entries(minGroups)) {
+    await run(() => store.transaction('minutes', id, (cur) => {
+      if (!cur) return null;
+      const { id: _id, ...rest } = cur;
+      const todos = (cur.todos || []).map((t, i) => { const l = ls.find((x) => x.ref.i === i); return l && t.who === label.get(l.ref).names.join(', ') ? { ...t, whoIds: l.ids } : t; });
+      return { ...rest, todos };
+    }));
+  }
+  toast(fail ? `${ok}건 저장, ${fail}건 실패 — 다시 시도하세요` : `연결을 저장했습니다 (${ok}개 문서)`);
 }
 
 /* ---- 휴지통: 논리 삭제된 성도·출석 되살리기 ---- */
@@ -2522,8 +2678,16 @@ const ACTIONS = {
   toggleTodo: async (el) => {
     const mn = S.minutes.find((x) => x.id === el.dataset.id);
     if (!mn) return;
-    const todos = (mn.todos || []).map((t, i) => (i === Number(el.dataset.i) ? { ...t, done: !t.done } : t));
-    await db.update('minutes', mn.id, { todos });
+    const i = Number(el.dataset.i);
+    const want = !mn.todos?.[i]?.done;
+    try {
+      await store.transaction('minutes', mn.id, (cur) => {
+        if (!cur) return null;
+        const { id: _id, ...rest } = cur;
+        return { ...rest, todos: (cur.todos || []).map((t, k) => (k === i ? { ...t, done: want } : t)) };
+      });
+      store.audit('minutes.todo', 'minutes', mn.id, ['todos']);
+    } catch (e) { toast('저장 실패: 연결을 확인하세요'); }
   },
   minKind: (el) => { ui.minKind = el.dataset.v; render(); },
   gotoDay: (el) => {
@@ -2690,6 +2854,21 @@ const ACTIONS = {
     await db.update('attendance', el.dataset.id, { deleted: false, restoredAt: Date.now() }, 'attendance.restore');
   },
   showAudit,
+  linkPeople,
+  homeSun: (el) => { ui.home.next = el.dataset.v === '1'; render(); },
+  /** 홈에서 선택한 주일을 유지한 채 이동 */
+  homeGo: async (el) => {
+    const date = el.dataset.date;
+    const to = el.dataset.to;
+    const d = parse(date);
+    Object.assign(ui.roles, { y: d.getFullYear(), m: d.getMonth() + 1 });
+    if (to === 'attendance') {
+      if (ui.att?.dirty && (ui.att.date !== date) && !await ask('저장하지 않은 출석 변경이 있습니다. 이 주일 출석으로 바꿀까요?')) { location.hash = '#/attendance'; return; }
+      if (!ui.att?.dirty || ui.att.date !== date) loadAtt(date, ui.att?.date === date ? ui.att.service : '주일 말씀');
+    }
+    if (to === 'minutes') Object.assign(ui.sched, { y: d.getFullYear(), m: d.getMonth() + 1, sel: date });
+    location.hash = `#/${to}`;
+  },
   editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,

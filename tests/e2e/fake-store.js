@@ -27,7 +27,7 @@ export async function init() {
   if (cfg.state === 'denied') return { denied: true, user: { email: cfg.email } };
   if (cfg.state === 'disabled') return { disabled: true, user: { email: cfg.email } };
   if (cfg.state === 'error') return { error: '서버에 연결할 수 없습니다', user: { email: cfg.email } };
-  return { user: { email: cfg.email, uid: 'u', name: '가상 사용자', roles: cfg.roles, enabled: true } };
+  return { user: { email: cfg.email, uid: 'u', name: '가상 사용자', roles: cfg.roles, enabled: true, memberId: cfg.memberId || '' } };
 }
 export function subscribe(c, cb, onErr) {
   log.push(['subscribe', c]);

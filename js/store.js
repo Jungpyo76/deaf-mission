@@ -107,7 +107,7 @@ async function firebaseBackend() {
         if (e.code === 'permission-denied') return { denied: true, user: { email } };
         return { error: '서버에 연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.', user: { email } };
       }
-      const u = { email, uid: user.uid, name: acct.name || user.displayName || email, roles: acct.roles, enabled: acct.enabled };
+      const u = { email, uid: user.uid, name: acct.name || user.displayName || email, roles: acct.roles, enabled: acct.enabled, memberId: acct.memberId || '' };
       if (acct.enabled === false) return { disabled: true, user: u };
       return { user: u };
     },

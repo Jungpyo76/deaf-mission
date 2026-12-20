@@ -28,7 +28,12 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(sr
 
 const results = [];
 async function check(name, fn) {
-  try { await fn(); results.push([name, true]); console.log('ok  ', name); } catch (e) { results.push([name, false]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]); }
+  try { await fn(); results.push([name, true]); console.log('ok  ', name); } catch (e) {
+    results.push([name, false]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]);
+    // 실패 화면 저장(가상 데이터만): E2E_SHOTS=폴더
+    if (process.env.E2E_SHOTS) for (const ctx of browser.contexts()) for (const pg of ctx.pages()) await pg.screenshot({ path: path.join(process.env.E2E_SHOTS, `${results.length}.png`) }).catch(() => {});
+    for (const ctx of browser.contexts()) await ctx.close().catch(() => {});
+  }
 }
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
@@ -426,6 +431,146 @@ await check('체험 모드: 출석 저장·재저장 문서 1개', async () => {
   const d = await p.evaluate(() => JSON.parse(localStorage.getItem('dm_attendance') || '[]').filter((a) => a.date === '2027-03-07'));
   assert(d.length === 1 && d[0].present.length === 2, JSON.stringify(d.map((x) => [x.id, x.present.length])));
   assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+
+// ================= 3단계: 홈·담당자 연결 =================
+const sunOf = (p) => p.locator('.go-row [data-act="homeGo"][data-to="roles"]').getAttribute('data-date');
+const seed = async (p, fn, arg) => { const r = await p.evaluate(fn, arg); await p.waitForTimeout(150); return r; };
+async function fillRole(p, date, role, person, { confirm = true } = {}) {
+  await p.keyboard.press('Escape'); // 열려 있는 입력창 닫기
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(150);
+  await p.click(`[data-act="editRoleCell"][data-date="${date}"][data-role="${role}"]`);
+  await p.fill('.sheet input[name="person"]', person);
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(150);
+  if (await p.locator('.ask-box').count()) { await p.click(confirm ? '.ask-box [data-yes]' : '.ask-box [data-no]'); await p.waitForTimeout(150); }
+}
+const rolesOn = (p, date, role) => p.evaluate(([d, r]) => window.__fake.data.roles.filter((x) => x.date === d && x.role === r), [date, role]);
+
+await check('홈: 이번/다음 주일 전환, 준비 상태(담당 미정·운전자 미정) 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d0 = await sunOf(p);
+  assert(await visible(p, 'text=준비 상태'), '준비 상태 없음');
+  assert(await visible(p, '.ready >> text=담당 미정'), '담당 미정 없음');
+  assert(await visible(p, '.ready >> text=운전자 미정'), '운전자 미정 없음');
+  await p.click('[data-act="homeSun"][data-v="1"]');
+  await p.waitForTimeout(100);
+  const d1 = await sunOf(p);
+  assert((new Date(d1) - new Date(d0)) / 864e5 === 7, `${d0} → ${d1}`);
+  assert(!p.errors.length, p.errors.join());
+  await p.context().close();
+});
+await check('홈 → 출석 체크: 선택한 주일 유지', async () => {
+  const p = await open(ADMIN, '#/home');
+  await p.click('[data-act="homeSun"][data-v="1"]');
+  await p.waitForTimeout(100);
+  const d1 = await sunOf(p);
+  await p.click('[data-act="homeGo"][data-to="attendance"]');
+  await p.waitForTimeout(150);
+  assert(await p.inputValue('#attDate') === d1, '날짜가 바뀜');
+  await p.context().close();
+});
+await check('역할 배정: 동명이인은 확인 후 미확정, "이름 · 구역"으로 고르면 연결', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await seed(p, () => { window.__fake.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' }); window.__fake.emit('members'); });
+  await fillRole(p, d, '찬송', '가상성도1');
+  let r = await rolesOn(p, d, '찬송');
+  assert(r.length === 1 && r[0].personIds[0] === null, JSON.stringify(r));
+  await fillRole(p, d, '찬송', '가상성도1 · 3구역');
+  r = await rolesOn(p, d, '찬송');
+  assert(r[0].personIds[0] === 'm5' && r[0].person === '가상성도1', JSON.stringify(r));
+  await p.context().close();
+});
+await check('겸임: 같은 날 두 역할이면 확인, 표에 ⚠ 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await fillRole(p, d, '찬송', '가상성도2');
+  await fillRole(p, d, '광고', '가상성도2', { confirm: false });
+  assert((await rolesOn(p, d, '광고')).length === 0, '취소했는데 저장됨');
+  await fillRole(p, d, '광고', '가상성도2');
+  assert((await rolesOn(p, d, '광고')).length === 1, '겸임 저장 안 됨');
+  assert(await visible(p, '.dbl'), '⚠ 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/home'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.ready >> text=겸임'), '홈 준비 상태에 겸임 없음');
+  await p.context().close();
+});
+await check('개명: ID로 연결된 역할은 새 이름으로 표시', async () => {
+  const p = await open(ADMIN, '#/home');
+  const d = await sunOf(p);
+  await fillRole(p, d, '설교', '가상성도2');
+  await seed(p, () => { window.__fake.data.members.find((m) => m.id === 'm2').name = '가상개명'; window.__fake.emit('members'); });
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, `[data-act="editRoleCell"][data-date="${d}"][data-role="설교"] >> text=가상개명`), '새 이름 아님');
+  await p.context().close();
+});
+await check('나의 업무: ID로 내 역할·할 일만 (동명이인 다른 사람 제외)', async () => {
+  const p = await open({ email: 'v@example.test', roles: ['viewer'], memberId: 'm1' }, '#/home');
+  const d = await sunOf(p);
+  await seed(p, (dd) => {
+    const f = window.__fake;
+    f.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' });
+    f.data.roles.push({ id: 'r1', date: dd, role: '암송', person: '가상성도1', personIds: ['m1'] });
+    f.data.roles.push({ id: 'r2', date: dd, role: '광고', person: '가상성도1', personIds: ['m5'] });
+    f.data.minutes.push({ id: 'mn1', date: dd, title: '가상회의', todos: [{ text: '가상할일A', who: '가상성도1', whoIds: ['m1'] }, { text: '가상할일B', who: '가상성도1', whoIds: ['m5'] }] });
+    ['members', 'roles', 'minutes'].forEach((c) => f.emit(c));
+  }, d);
+  const card = p.locator('.card:has-text("나의 업무")');
+  assert(await card.locator('text=암송').count() === 1, '내 역할 없음');
+  assert(await card.locator('text=광고').count() === 0, '동명이인 역할이 보임');
+  assert(await card.locator('text=가상할일A').count() === 1, '내 할 일 없음');
+  assert(await card.locator('text=가상할일B').count() === 0, '남의 할 일이 보임');
+  await p.context().close();
+});
+await check('회의 할 일 완료: 일반 열람 가능, 다른 사람의 완료 표시 보존', async () => {
+  const p = await open({ email: 'v@example.test', roles: ['viewer'] }, '#/home');
+  await seed(p, () => { const f = window.__fake; f.data.minutes.push({ id: 'mn2', date: '2026-12-01', title: 'x', todos: [{ text: '가상A' }, { text: '가상B' }] }); f.emit('minutes'); });
+  await p.goto(p.url().replace(/#.*/, '#/minute/mn2'));
+  await p.waitForTimeout(150);
+  await seed(p, () => { window.__fake.data.minutes.find((m) => m.id === 'mn2').todos[1].done = true; }); // 다른 기기
+  await p.click('[data-act="toggleTodo"][data-i="0"]');
+  await p.waitForTimeout(300);
+  const t = await p.evaluate(() => window.__fake.data.minutes.find((m) => m.id === 'mn2').todos.map((x) => !!x.done));
+  assert(t.join() === 'true,true', t.join());
+  await p.context().close();
+});
+await check('담당자 연결 점검: 유일 일치만 연결, 동명이인·외부는 그대로', async () => {
+  const p = await open(ADMIN, '#/home');
+  await seed(p, () => {
+    const f = window.__fake;
+    f.data.members.push({ id: 'm5', name: '가상성도1', kind: '농인', status: '출석', group: '3구역' });
+    f.data.roles.push({ id: 'o1', date: '2026-11-01', role: '찬송', person: '가상성도2' });
+    f.data.roles.push({ id: 'o2', date: '2026-11-01', role: '광고', person: '가상성도1' });
+    f.data.roles.push({ id: 'o3', date: '2026-11-01', role: '설교', person: '외부강사' });
+    f.data.sundays.push({ id: '2026-11-01', date: '2026-11-01', transport: { 'P:둔산': '가상봉사자' } });
+    ['members', 'roles', 'sundays'].forEach((c) => f.emit(c));
+  });
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.waitForTimeout(150);
+  assert(await visible(p, '.card:has-text("담당자 연결 점검") >> text=연결 가능 2건'), '연결 가능 건수 다름');
+  await p.click('[data-act="linkPeople"]');
+  assert(await visible(p, '.ask-box >> text=역할표'), '미리보기 없음');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  const r = await p.evaluate(() => Object.fromEntries(window.__fake.data.roles.filter((x) => x.id.startsWith('o')).map((x) => [x.id, x.personIds || null])));
+  assert(JSON.stringify(r) === JSON.stringify({ o1: ['m2'], o2: null, o3: null }), JSON.stringify(r));
+  const sd = await p.evaluate(() => window.__fake.data.sundays.find((x) => x.id === '2026-11-01'));
+  assert(sd.transportIds['P:둔산'][0] === 'v1' && sd.transport['P:둔산'] === '가상봉사자', JSON.stringify(sd));
+  await p.context().close();
+});
+await check('수송 담당: 운전자 지정 시 ID 저장', async () => {
+  const p = await open({ email: 'bus@example.test', roles: ['transport'] }, '#/transport');
+  await p.locator('[data-act="editTransport"]').first().click();
+  await p.locator('.sheet input[list]').first().fill('가상봉사자');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  const sd = await p.evaluate(() => window.__fake.data.sundays[0]);
+  const k = Object.keys(sd.transport)[0];
+  assert(sd.transportIds[k][0] === 'v1', JSON.stringify(sd));
   await p.context().close();
 });
 
