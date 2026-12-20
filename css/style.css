@@ -497,7 +497,9 @@ label.radio { justify-content: flex-start; text-align: left; }
 .ready li .btnlike { min-height: 44px; }
 .ok-text { color: #2e7d32; font-weight: 600; }
 .dbl { color: #a15c00; font-weight: 600; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* 화면낭독기 전용 글자: 기준 위치를 감싼 요소로 고정해 표 밖으로 페이지를 넓히지 않게 */
+.sr { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.dbl, .table-wrap, .tablewrap { position: relative; }
 @media print { .home-top, .go-row { display: none !important; } }
 @media (min-width: 900px) { .home-top { flex-direction: row; align-items: center; justify-content: space-between; } .home-top .seg { flex: 0 1 520px; } }
 /* 연결 끊김·새 버전 안내 (하단 탭 위) */

@@ -91,6 +91,17 @@ const roleTypes = () => {
   const c = S.config.find((x) => x.key === 'roleTypes');
   return c?.value?.length ? c.value : DEFAULT_ROLES;
 };
+/* 맡는 봉사 분야: 봉사자 프로필에 체크 → 사람 고를 때 그 분야 사람을 먼저 */
+const SERVE_EXTRA = ['통역', '수송 운전'];
+const serveAreas = () => [...new Set([...roleTypes(), ...(tpl().worshipOrder || []), ...SERVE_EXTRA])].filter(Boolean);
+const servesOf = (m) => (Array.isArray(m?.serves) ? m.serves : []);
+/** 사람 고르기 목록(datalist): 그 분야를 맡는 사람 먼저, 표시 '★ 분야' */
+function peopleFor(area, valueOf = (m) => labelOf(m, S.members)) {
+  const ms = [...S.members].sort(byName);
+  const fits = (m) => servesOf(m).includes(area) || (area === '통역' && (m.position || '').includes('통역'));
+  return [...ms.filter(fits).map((m) => ({ value: valueOf(m), label: `★ ${area}` })), ...ms.filter((m) => !fits(m)).map((m) => ({ value: valueOf(m) }))];
+}
+const dlOptions = (opts) => opts.map((o) => (typeof o === 'string' ? `<option value="${esc(o)}">` : `<option value="${esc(o.value)}"${o.label ? ` label="${esc(o.label)}"` : ''}>`)).join('');
 const activeMembers = () =>
   S.members.filter((m) => !['이사·전출'].includes(m.status)).sort(byName);
 
@@ -361,8 +372,7 @@ function fieldHtml(f, v) {
     }
     case 'datalist': {
       const lid = id + '_list';
-      return `<div class="field">${lab}<input id="${id}" name="${f.name}" list="${lid}" value="${esc(val)}" ${req} autocomplete="off" placeholder="${esc(f.placeholder || '')}"><datalist id="${lid}">${f.options
-        .map((o) => `<option value="${esc(o)}">`).join('')}</datalist></div>`;
+      return `<div class="field">${lab}<input id="${id}" name="${f.name}" list="${lid}" value="${esc(val)}" ${req} autocomplete="off" placeholder="${esc(f.placeholder || '')}"><datalist id="${lid}">${dlOptions(f.options)}</datalist></div>`;
     }
     case 'photo':
       return `<div class="field full photo-field"><span class="lab">${esc(f.label)}</span>
@@ -721,6 +731,7 @@ const MEMBER_FIELDS = () => [
   { name: 'group', label: '구역', type: 'datalist', options: zoneNames(), placeholder: '예: 1구역' },
   { name: 'club', label: '회', type: 'select', options: ['', ...CLUBS] },
   { name: 'position', label: '직분·임원', placeholder: '예: 구역장, 조장, 농인회장' },
+  { name: 'serves', label: '맡는 봉사 분야 (봉사자)', type: 'checks', options: serveAreas(), help: '역할표·주일 순서·수송에서 사람을 고를 때 이 분야 사람이 ★로 먼저 나옵니다.' },
   { name: 'team', label: '팀 (팀별교제)', placeholder: '예: 1팀' },
   { name: 'gender', label: '성별', type: 'select', options: ['', '남', '여'] },
   { name: 'birth', label: '생년월일', type: 'date' },
@@ -740,6 +751,7 @@ function memberForm(m) {
     fields: MEMBER_FIELDS(),
     values: m || { registered: today() },
     onSubmit: async (d) => {
+      if (d.kind !== '봉사자') delete d.serves; // 농인은 이 칸을 쓰지 않음(기존 값 유지)
       if (m) await db.update('members', m.id, d);
       else {
         const id = await db.add('members', d);
@@ -749,6 +761,11 @@ function memberForm(m) {
     // 논리 삭제: 출석·심방 기록의 이름은 그대로 보이고, 설정 → 휴지통에서 되살릴 수 있음
     onDelete: m ? async () => { await db.update('members', m.id, { deleted: true, deletedAt: Date.now(), deletedBy: user.email }, 'members.softDelete'); location.hash = '#/members'; } : null,
   });
+  const kind = $modal.querySelector('#f_kind');
+  const box = $modal.querySelector('input[name="serves"]')?.closest('.field');
+  const sync = () => { if (box) box.hidden = kind?.value !== '봉사자'; };
+  kind?.addEventListener('change', sync);
+  sync();
 }
 
 function attendanceRate(memberId, weeks = 12, service = '주일 말씀') {
@@ -784,6 +801,7 @@ function viewMember(id) {
         <a class="cbtn" href="tel:${tel}">📹 영상·전화</a>
       </div>` : ''}
       ${(m.comm || []).length ? `<div class="chips">${m.comm.map((c) => chip(c)).join('')}</div>` : ''}
+      ${!isDeaf(m) && servesOf(m).length ? `<div class="kv"><span>맡는 봉사 분야</span><b>${servesOf(m).map((x) => chip(x, 'role')).join(' ')}</b></div>` : ''}
       ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
@@ -1569,7 +1587,6 @@ const DETAIL_HINT = { 찬송: '곡명·장', 암송: '본문 (예: 시편 23:1)'
 function sundayForm(date) {
   const T = tpl();
   const p = sundayPlan(date);
-  const names = [...S.members].sort(byName).map((m) => m.name);
   const order = T.worshipOrder;
   const roleList = order.includes('통역') ? order : [...order, '통역'];
   const fields = [
@@ -1577,11 +1594,10 @@ function sundayForm(date) {
     { name: 'meetNote', label: `${T.meetTime} ${T.meetTitle} 메모`, placeholder: '예: 행사 준비 점검' },
   ];
   order.forEach((o, i) => {
-    fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: names, placeholder: '이름 (여러 명은 쉼표로)' });
+    fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: peopleFor(o, (m) => m.name), placeholder: '이름 (여러 명은 쉼표로)' });
     fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
   });
-  const interpNames = [...new Set([...S.members.filter((m) => (m.position || '').includes('통역')).map((m) => m.name).sort(), ...names])];
-  if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: interpNames, placeholder: '통역 봉사자' });
+  if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: peopleFor('통역', (m) => m.name), placeholder: '통역 봉사자' });
   const extraOpts = [...new Set([...T.extraEvents, ...p.extras])];
   fields.push(
     { name: 'extras', label: '추가 순서', type: 'checks', options: extraOpts },
@@ -1789,7 +1805,7 @@ function viewTransport() {
 
 function transportForm(date) {
   const cfg = transportCfg();
-  const names = memberOptions();
+  const names = peopleFor('수송 운전');
   const fields = [];
   const values = {};
   ['pickup', 'dropoff'].forEach((kind) => (cfg[kind] || []).forEach((pt, i) => {
@@ -1849,7 +1865,8 @@ function transportCfgForm() {
 
 /* ================= 역할 ================= */
 function roleForm(r, preset = {}) {
-  const names = memberOptions();
+  const role0 = r?.role || preset.role || roleTypes()[0];
+  const names = peopleFor(role0);
   openForm({
     title: r ? '역할 수정' : '역할 배정',
     fields: [
@@ -1870,6 +1887,11 @@ function roleForm(r, preset = {}) {
       return r ? db.update('roles', r.id, data) : db.add('roles', data);
     },
     onDelete: r ? () => db.remove('roles', r.id) : null,
+  });
+  // 역할을 바꾸면 그 분야 사람이 먼저 나오게
+  $modal.querySelector('#f_role')?.addEventListener('change', (e) => {
+    const dl = $modal.querySelector('#f_person_list');
+    if (dl) dl.innerHTML = dlOptions(peopleFor(e.target.value));
   });
 }
 

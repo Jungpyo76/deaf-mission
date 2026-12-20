@@ -665,6 +665,49 @@ await check('T14: 새 버전 — 바로 바꾸지 않고 안내, 입력 중이�
   await ctx.close();
 });
 
+await check('역할표: 오른쪽 끝 칸 겸임 ⚠ 표시가 페이지를 넓히지 않음 (휴대폰 360px)', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home', { viewport: { width: 360, height: 800 } });
+  const d = await sunOf(p);
+  await seed(p, (dd) => {
+    const f = window.__fake;
+    f.data.roles.push({ id: 'x1', date: dd, role: '통역', person: '가상봉사자', personIds: ['v1'] });
+    f.data.roles.push({ id: 'x2', date: dd, role: '광고', person: '가상봉사자', personIds: ['v1'] });
+    f.emit('roles');
+  }, d);
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(300);
+  assert(await p.locator('.dbl').count() === 2, '겸임 표시 없음');
+  const r = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+  assert(r.sw <= r.cw, `페이지 가로 넘침 ${r.sw - r.cw}px`);
+  await p.click(`[data-act="editRoleCell"][data-date="${d}"][data-role="광고"]`);
+  const sh = await p.evaluate(() => document.querySelector('.sheet').getBoundingClientRect().left);
+  assert(sh >= 0, `입력 창이 왼쪽으로 밀림 ${sh}`);
+  await p.context().close();
+});
+await check('맡는 봉사 분야: 봉사자 프로필에서 지정 → 역할 고를 때 ★ 먼저', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/member/m1');
+  await p.click('[data-act="editMember"]');
+  assert(await p.locator('.sheet input[name="serves"]').first().isHidden(), '농인에게 봉사 분야 칸이 보임');
+  await p.keyboard.press('Escape');
+  await p.goto(p.url().replace(/#.*/, '#/member/v1'));
+  await p.waitForTimeout(200);
+  await p.click('[data-act="editMember"]');
+  await p.click('.sheet label.check:has(input[name="serves"][value="찬송"])');
+  await p.click('.sheet button[type="submit"]');
+  await p.waitForTimeout(300);
+  assert(await visible(p, '.profile >> text=맡는 봉사 분야'), '프로필에 분야 안 보임');
+  const saved = await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'v1').serves);
+  assert(JSON.stringify(saved) === '["찬송"]', `저장값 ${JSON.stringify(saved)}`);
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(200);
+  await p.locator('[data-act="editRoleCell"][data-role="찬송"]').first().click();
+  const first = () => p.evaluate(() => { const o = document.querySelector('#f_person_list option'); return o.value + '|' + (o.getAttribute('label') || ''); });
+  assert(await first() === '가상봉사자|★ 찬송', `찬송 첫 후보 ${await first()}`);
+  await p.selectOption('#f_role', '암송');
+  assert(!(await first()).includes('★'), '암송인데 ★ 표시');
+  await p.context().close();
+});
+
 // ---- 5단계: 화면·접근성 ----
 await check('T15: PC 로그인 화면이 실제 가운데 (사이드바 여백 없음)', async () => {
   const p = await open({ email: 'x@example.test', state: 'needLogin' }, '', { viewport: { width: 1440, height: 900 } });
