@@ -461,3 +461,15 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .todo.done .tick { background: #2e8b57; border-color: #2e8b57; }
 .todo.done .grow > div:first-child { text-decoration: line-through; color: #888; }
 @media print { .no-print, .tabs, .top, .fab { display: none !important; } }
+
+/* 사진 한꺼번에 넣기 */
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 90px; }
+.pcard { background: #fff; border: 2px solid var(--bd); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pcard.on { border-color: var(--c); }
+.pimg { position: relative; }
+.pimg img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; }
+.pno { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65); color: #fff; font-weight: 700; font-size: .8rem; padding: 2px 8px; border-radius: 999px; }
+.pcard select { width: 100%; font-size: .85rem; padding: 6px; border-radius: 8px; border: 1px solid var(--bd); background: #fff; }
+.bulkbar { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 64px); z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-top: 1px solid var(--bd); box-shadow: 0 -2px 8px rgba(0,0,0,.06); }
+.bulkbar span { flex: 1; }
+@media (min-width: 900px) { .bulkbar { left: var(--side); bottom: 0; } }

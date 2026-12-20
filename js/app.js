@@ -126,8 +126,9 @@ const VIEWS = {
   notify: ['알림', viewNotify],
   minutes: ['회의록', viewMinutes],
   minute: ['회의록', viewMinute],
+  photos: ['사진 넣기', viewPhotos],
 };
-const NAV_OF = { minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -1721,6 +1722,56 @@ const schedTabs = (on) => `<div class="seg">
   <a href="#/minutes" class="${on === 'minutes' ? 'on' : ''}">회의록</a>
 </div>`;
 
+/* ================= 사진 한꺼번에 넣기 ================= */
+async function loadBulk(files) {
+  const list = [];
+  for (const f of files) {
+    if (/json/.test(f.type) || /\.json$/i.test(f.name)) {
+      try {
+        const j = JSON.parse(await f.text());
+        (j.photos || []).forEach((p, i) => p.photo && list.push({ no: p.no || list.length + 1, photo: p.photo, name: p.name || '' }));
+      } catch { toast('사진 파일을 읽을 수 없습니다'); }
+    } else if (/^image\//.test(f.type)) {
+      try { list.push({ no: list.length + 1, photo: await shrinkPhoto(f), name: f.name.replace(/\.[^.]+$/, '') }); } catch { /* 건너뜀 */ }
+    }
+  }
+  if (!list.length) return toast('넣을 사진이 없습니다');
+  // 사진에 이름이 붙어 있으면 같은 이름의 성도를 미리 골라 둠
+  const byNm = Object.fromEntries(S.members.map((m) => [m.name, m.id]));
+  ui.bulk = list.map((b) => ({ ...b, memberId: byNm[b.name] || '' }));
+  location.hash = '#/photos';
+  render();
+}
+
+function viewPhotos() {
+  const B = ui.bulk || [];
+  if (!B.length) return `<section class="card"><h2>📷 사진 한꺼번에 넣기</h2>
+      <p class="small">사진 묶음 파일(JSON)이나 사진 여러 장을 고르면, 사진마다 이름을 골라 한 번에 넣을 수 있습니다.</p>
+      <label class="ghost btnlike">사진·파일 고르기<input type="file" id="bulkFile" accept="application/json,.json,image/*" multiple hidden></label></section>`;
+  const used = new Set(B.map((b) => b.memberId).filter(Boolean));
+  const mems = [...S.members].sort((a, b) => (isDeaf(a) === isDeaf(b) ? byName(a, b) : isDeaf(a) ? -1 : 1));
+  const label = (m) => `${m.name} (${isDeaf(m) ? m.group || '농인' : '봉사자'})${m.photo ? ' · 사진 있음' : ''}`;
+  const picked = B.filter((b) => b.memberId).length;
+  return `
+    <section class="card">
+      <h2>📷 사진에 이름 고르기</h2>
+      <p class="small muted">사진마다 아래에서 이름을 고르세요. 고르지 않은 사진은 넣지 않습니다. 이미 사진이 있는 성도는 새 사진으로 바뀝니다.</p>
+    </section>
+    <div class="pgrid">${B.map((b, i) => `
+      <div class="pcard ${b.memberId ? 'on' : ''}">
+        <div class="pimg"><img src="${esc(b.photo)}" alt="사진 ${b.no}"><span class="pno">${b.no}</span></div>
+        <select data-bulk="${i}" aria-label="사진 ${b.no} 이름">
+          <option value="">이름 고르기</option>
+          ${mems.map((m) => `<option value="${m.id}" ${b.memberId === m.id ? 'selected' : ''} ${used.has(m.id) && b.memberId !== m.id ? 'disabled' : ''}>${esc(label(m))}</option>`).join('')}
+        </select>
+      </div>`).join('')}</div>
+    <div class="bulkbar">
+      <span><b>${picked}</b> / ${B.length}장 골랐음</span>
+      <button class="ghost" data-act="bulkCancel">취소</button>
+      <button class="primary" data-act="bulkSave" ${picked ? '' : 'disabled'}>저장</button>
+    </div>`;
+}
+
 /* ================= 알림 ================= */
 const NOTIFY_BASE = ['공지', '농인선교부', REG]; // 기본으로 켜지는 알림
 const NOTIFY_TIMES = [['eve', '전날 저녁 8시'], ['morn', '당일 아침 7시']];
@@ -1889,6 +1940,12 @@ function viewSettings() {
         <label class="ghost btnlike">⬆ 가져오기<input type="file" id="importFile" accept="application/json,.json" hidden></label>
         ${!fb ? '<button class="ghost" data-act="sampleData">예시 데이터 넣기</button>' : ''}
       </div>
+    </section>
+
+    <section class="card">
+      <h2>📷 사진 한꺼번에 넣기</h2>
+      <p class="muted small">사진 묶음 파일(JSON)이나 사진 여러 장을 고른 뒤, 사진마다 성도 이름을 골라 한 번에 넣습니다.</p>
+      <label class="ghost btnlike">사진·파일 고르기<input type="file" id="bulkFile" accept="application/json,.json,image/*" multiple hidden></label>
     </section>
 
     <section class="card">
@@ -2125,6 +2182,17 @@ const ACTIONS = {
     Object.assign(ui.sched, { view: 'month', y: d.getFullYear(), m: d.getMonth() + 1, sel: el.dataset.date });
     location.hash = '#/schedule';
   },
+  bulkCancel: () => { ui.bulk = null; location.hash = '#/members'; },
+  bulkSave: async () => {
+    const pick = (ui.bulk || []).filter((b) => b.memberId);
+    const replace = pick.filter((b) => memberById(b.memberId)?.photo).length;
+    if (!pick.length || !await ask(`${pick.length}명의 사진을 넣을까요?${replace ? ` (이미 사진이 있는 ${replace}명은 바뀝니다)` : ''}`, '넣기')) return;
+    toast('사진을 넣는 중…');
+    for (const b of pick) await store.update('members', b.memberId, { photo: b.photo });
+    ui.bulk = null;
+    toast(`${pick.length}명의 사진을 넣었습니다`);
+    location.hash = '#/members';
+  },
   catMore: () => {
     ui.sched.catOpen = !ui.sched.catOpen;
     try { localStorage.setItem('dm_ui_catopen', ui.sched.catOpen ? '1' : ''); } catch { /* 무시 */ }
@@ -2308,6 +2376,12 @@ document.addEventListener('change', async (e) => {
   } else if (id === 'statService') {
     ui.stats.service = e.target.value;
     render();
+  } else if (e.target.dataset.bulk != null && ui.bulk) {
+    ui.bulk[Number(e.target.dataset.bulk)].memberId = e.target.value;
+    render();
+  } else if (id === 'bulkFile' && e.target.files.length) {
+    loadBulk([...e.target.files]);
+    e.target.value = '';
   } else if (id === 'importFile' && e.target.files[0]) {
     importData(e.target.files[0]);
     e.target.value = '';
