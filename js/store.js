@@ -15,11 +15,13 @@ export function newId() {
 function localBackend() {
   const key = (c) => 'dm_' + c;
   const subs = {};
+  const mem = {}; // localStorage를 쓸 수 없는 환경(일부 미리보기 창)에서는 메모리에만 보관
   const read = (c) => {
-    try { return JSON.parse(localStorage.getItem(key(c)) || '[]'); } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(key(c)) || 'null') ?? mem[c] ?? []; } catch { return mem[c] || []; }
   };
   const write = (c, arr) => {
-    localStorage.setItem(key(c), JSON.stringify(arr));
+    mem[c] = arr;
+    try { localStorage.setItem(key(c), JSON.stringify(arr)); } catch { /* 메모리만 사용 */ }
     (subs[c] || []).forEach((f) => f(read(c)));
   };
   window.addEventListener('storage', (e) => {

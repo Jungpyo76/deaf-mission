@@ -61,6 +61,10 @@ async function boot() {
   window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
   document.body.classList.remove('loading');
   render();
+  if (window.DEMO && store.mode === 'local' && !S.members.length) {
+    await sampleData(true);
+    for (const e of PRESET_2027.events) await store.set('events', e.id, e);
+  }
 }
 
 function renderLogin() {
@@ -114,6 +118,7 @@ function render() {
   const [page = 'home', ...args] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const [title, view] = VIEWS[page] || VIEWS.home;
   $title.textContent = title;
+  document.body.dataset.page = VIEWS[page] ? page : 'home';
   $main.innerHTML = (store.mode === 'local' && page === 'home' ? localBanner() : '') + view(...args.map(decodeURIComponent));
   document.querySelectorAll('nav.tabs a').forEach((a) =>
     a.classList.toggle('on', a.dataset.page === (NAV_OF[page] || page) || (!VIEWS[page] && a.dataset.page === 'home')));
@@ -150,7 +155,7 @@ function fieldHtml(f, v) {
   const val = v ?? f.default ?? '';
   switch (f.type) {
     case 'textarea':
-      return `<div class="field">${lab}<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${esc(val)}</textarea></div>`;
+      return `<div class="field full">${lab}<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}">${esc(val)}</textarea></div>`;
     case 'select': {
       const opts = f.options.map((o) => (typeof o === 'string' ? { value: o, label: o || '선택 안 함' } : o));
       return `<div class="field">${lab}<select id="${id}" name="${f.name}" ${req}>${opts
@@ -159,7 +164,7 @@ function fieldHtml(f, v) {
     }
     case 'checks': {
       const arr = Array.isArray(val) ? val : [];
-      return `<div class="field"><span class="lab">${esc(f.label)}</span><div class="checks">${f.options
+      return `<div class="field full"><span class="lab">${esc(f.label)}</span><div class="checks">${f.options
         .map((o) => `<label class="check"><input type="checkbox" name="${f.name}" value="${esc(o)}" ${arr.includes(o) ? 'checked' : ''}><span>${esc(o)}</span></label>`)
         .join('')}</div></div>`;
     }
@@ -211,13 +216,32 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
   });
   if (onDelete) {
     $modal.querySelector('[data-del]').addEventListener('click', async () => {
-      if (!confirm('정말 삭제할까요?')) return;
+      if (!await ask('정말 삭제할까요?')) return;
       try { await onDelete(); closeModal(); toast('삭제했습니다'); } catch (err) { toast('삭제 실패: ' + err.message); }
     });
   }
   const first = form.querySelector('input,select,textarea');
   if (first && !('ontouchstart' in window)) first.focus();
 }
+/** 확인 창 (브라우저 confirm 대신: 앱 안에서도 동작) */
+function ask(msg, okLabel = '확인') {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'ask';
+    box.innerHTML = `<div class="ask-box" role="alertdialog" aria-modal="true"><p></p>
+      <div class="form-actions"><button type="button" class="ghost" data-no>취소</button><button type="button" class="primary" data-yes></button></div></div>`;
+    box.querySelector('p').textContent = msg;
+    box.querySelector('[data-yes]').textContent = okLabel;
+    const done = (v) => { box.remove(); resolve(v); };
+    box.addEventListener('click', (e) => {
+      if (e.target.closest('[data-yes]')) done(true);
+      else if (e.target.closest('[data-no]') || e.target === box) done(false);
+    });
+    document.body.appendChild(box);
+    box.querySelector('[data-yes]').focus();
+  });
+}
+
 function closeModal() {
   $modal.hidden = true;
   $modal.innerHTML = '';
@@ -299,7 +323,7 @@ function viewZones() {
   return `
     ${memberSubTabs('zones')}
     <h1 class="print-only">${new Date().getFullYear()}년 농인선교부 구역편성</h1>
-    <section class="card">
+    <section class="card wide">
       <div class="card-head"><h2>농인선교부</h2>
         <span><button class="ghost small" data-act="editOrg">임원 수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
       <div class="kv"><span>농인선교부장</span><b>${esc(org.head || '-')}</b></div>
@@ -330,7 +354,7 @@ function viewZones() {
         </div>
       </section>`;
     }).join('') || empty('교인을 등록하면 구역편성이 나옵니다')}
-    ${vols.length ? `<section class="card">
+    ${vols.length ? `<section class="card wide">
       <div class="card-head"><h2>농선부 봉사자 (청인) <span class="muted small">${vols.length}명</span></h2></div>
       <div class="vgrid">${vols.sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b)).map((m) => `
         <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}</a>`).join('')}</div>
@@ -1292,7 +1316,7 @@ async function importData(file) {
   try { data = JSON.parse(await file.text()); } catch { return toast('파일을 읽을 수 없습니다'); }
   const n = COLS.reduce((s, c) => s + (Array.isArray(data[c]) ? data[c].length : 0), 0);
   if (!n) return toast('가져올 데이터가 없습니다');
-  if (!confirm(`${n}개 항목을 가져옵니다. 같은 항목은 덮어씁니다. 계속할까요?`)) return;
+  if (!await ask(`${n}개 항목을 가져옵니다. 같은 항목은 덮어씁니다. 계속할까요?`)) return;
   toast('가져오는 중…');
   for (const c of COLS) {
     for (const item of data[c] || []) {
@@ -1302,20 +1326,22 @@ async function importData(file) {
   toast(`${n}개 항목을 가져왔습니다`);
 }
 
-async function sampleData() {
-  if (S.members.length && !confirm('예시 데이터를 추가할까요?')) return;
-  const names = [['김은혜', '1구역', ['수어', '문자']], ['이소망', '1구역', ['수어', '영상통화']], ['박믿음', '2구역', ['수어', '필담']],
-    ['최사랑', '2구역', ['구화', '문자']], ['정기쁨', '3구역', ['수어']], ['한평안', '3구역', ['수어', '영상통화']]];
+async function sampleData(silent = false) {
+  if (!silent && S.members.length && !await ask('예시 데이터를 추가할까요?')) return;
+  const names = [['김은혜', '1구역', ['수어', '문자'], '어머니회'], ['이소망', '1구역', ['수어', '영상통화'], '청년회'], ['박믿음', '2구역', ['수어', '필담'], '은장회'],
+    ['최사랑', '2구역', ['구화', '문자'], '봉사회'], ['정기쁨', '1구역', ['수어'], '봉사회'], ['한평안', '2구역', ['수어', '영상통화'], '은장회']];
+  await store.add('members', { name: '오다감', kind: '봉사자', position: '통역', status: '출석', comm: [] });
+  await store.add('members', { name: '임섬김', kind: '봉사자', position: '차량', status: '출석', comm: [] });
   const ids = [];
   if (!S.config.find((x) => x.key === 'transport')) {
     await store.set('config', 'transport', { key: 'transport', value: {
-      pickup: [{ name: '경산터미널', time: '09:00', driver: '최사랑' }, { name: '상인동', time: '09:10', driver: '정기쁨' }, { name: '둔산', time: '10:00', driver: '' }],
-      dropoff: [{ name: '반야월', time: '', driver: '최사랑' }, { name: '경산터미널', time: '', driver: '최사랑' }, { name: '둔산', time: '', driver: '' }, { name: '상인동', time: '', driver: '정기쁨' }],
+      pickup: [{ name: '경산터미널', time: '09:00', driver: '임섬김' }, { name: '상인동', time: '09:10', driver: '최사랑' }, { name: '둔산', time: '10:00', driver: '' }],
+      dropoff: [{ name: '반야월', time: '', driver: '임섬김' }, { name: '경산터미널', time: '', driver: '임섬김' }, { name: '둔산', time: '', driver: '' }, { name: '상인동', time: '', driver: '최사랑' }],
     } });
   }
-  for (const [name, group, comm] of names) {
+  for (const [name, group, comm, club] of names) {
     ids.push(await store.add('members', {
-      name, group, comm, status: '출석', phone: '010-0000-0000', registered: '2024-03-03',
+      name, group, comm, club, position: name === '정기쁨' ? '구역장' : name === '최사랑' ? '구역장' : '', status: '출석', phone: '010-0000-0000', registered: '2024-03-03',
       birth: name === '김은혜' ? `1975-${pad(new Date().getMonth() + 1)}-15` : '',
       pickup: ['경산터미널', '둔산', '상인동', '', '경산터미널', '상인동'][ids.length],
       dropoff: ['경산터미널', '반야월', '상인동', '', '반야월', '둔산'][ids.length],
@@ -1326,7 +1352,7 @@ async function sampleData() {
     await store.add('attendance', { date: d, service: '주일예배', present: ids.filter((_, i) => (i + w) % 4 !== 0), guests: w % 2 });
   }
   const s = nextSunday();
-  await store.add('roles', { date: s, role: '통역', person: '이소망' });
+  await store.add('roles', { date: s, role: '통역', person: '오다감' });
   await store.add('roles', { date: s, role: '찬송', person: '김은혜' });
   await store.add('roles', { date: s, role: '암송', person: '박믿음' });
   await store.add('roles', { date: s, role: '설교', person: '담임목사' });
@@ -1336,14 +1362,14 @@ async function sampleData() {
   await store.add('events', { title: '농인 수련회', category: '행사', date: addDays(today(), 20), endDate: addDays(today(), 21), place: '경주' });
   await store.add('events', { title: '이번 주 수어 찬양 연습', category: '공지', date: today(), note: '예배 후 2층 소예배실에서 모입니다.' });
   await store.add('visits', { memberId: ids[2], date: addDays(today(), -3), kind: '심방', visitor: '담당 전도사', content: '어머니 병환으로 걱정이 많음', prayer: '어머니의 회복', followUp: '병원 방문 일정 잡기', done: false });
-  toast('예시 데이터를 넣었습니다');
+  if (!silent) toast('예시 데이터를 넣었습니다');
 }
 
 /* ================= 이벤트 처리 ================= */
 const ACTIONS = {
   signin: () => store.signIn().catch((e) => toast('로그인 실패: ' + e.message)),
   signout: () => store.signOut(),
-  print: () => window.print(),
+  print: () => { try { window.print(); } catch { toast('인쇄는 휴대폰·PC 브라우저에서 열었을 때 됩니다'); } },
 
   addMember: () => memberForm(),
   editMember: (el) => memberForm(memberById(el.dataset.id)),
@@ -1397,13 +1423,13 @@ const ACTIONS = {
     } catch (e) { toast('저장 실패: ' + e.message); }
   },
   attDelete: async () => {
-    if (!confirm('이 날의 출석 기록을 삭제할까요?')) return;
+    if (!await ask('이 날의 출석 기록을 삭제할까요?')) return;
     await store.remove('attendance', ui.att.id);
     loadAtt(ui.att.date, ui.att.service);
     render();
   },
-  attLoad: (el) => {
-    if (ui.att?.dirty && !confirm('저장하지 않은 변경이 있습니다. 다른 기록을 열까요?')) return;
+  attLoad: async (el) => {
+    if (ui.att?.dirty && !await ask('저장하지 않은 변경이 있습니다. 다른 기록을 열까요?')) return;
     loadAtt(el.dataset.date, el.dataset.service);
     render();
     window.scrollTo(0, 0);
@@ -1424,14 +1450,14 @@ const ACTIONS = {
     const changed = pr.events.filter((e) => have.has(e.id) && F.some((f) => (have.get(e.id)[f] || '') !== (e[f] || '')));
     if (!fresh.length && !changed.length) return toast('이미 최신 일정이 모두 들어 있습니다');
     const msg = [fresh.length && `새 일정 ${fresh.length}개 추가`, changed.length && `바뀐 일정 ${changed.length}개 고침 (앱에서 직접 고친 내용은 덮어씀)`].filter(Boolean).join('\n');
-    if (!confirm(`${pr.title}\n${msg}\n계속할까요?`)) return;
+    if (!await ask(`${pr.title}\n${msg}\n계속할까요?`)) return;
     for (const e of [...fresh, ...changed]) await store.set('events', e.id, e);
     toast(`${fresh.length + changed.length}개 일정을 반영했습니다`);
   },
   removePreset: async (el) => {
     const pr = PRESETS.find((x) => x.id === el.dataset.id);
     const mine = S.events.filter((e) => e.preset === pr.id);
-    if (!mine.length || !confirm(`불러온 ${pr.id}년 일정 ${mine.length}개를 모두 지울까요? (직접 추가한 일정은 그대로)`)) return;
+    if (!mine.length || !await ask(`불러온 ${pr.id}년 일정 ${mine.length}개를 모두 지울까요? (직접 추가한 일정은 그대로)`)) return;
     for (const e of mine) await store.remove('events', e.id);
     toast('지웠습니다');
   },
@@ -1517,8 +1543,8 @@ const ACTIONS = {
     ],
     onSubmit: ({ email, name }) => store.set('allowed', email.toLowerCase(), { name, addedBy: user.email, addedAt: Date.now() }),
   }),
-  removeAllowed: (el) => {
-    if (confirm(`${el.dataset.id} 계정의 접근을 막을까요?`)) store.remove('allowed', el.dataset.id);
+  removeAllowed: async (el) => {
+    if (await ask(`${el.dataset.id} 계정의 접근을 막을까요?`)) store.remove('allowed', el.dataset.id);
   },
   exportData,
   sampleData,
@@ -1547,10 +1573,10 @@ document.addEventListener('input', (e) => {
   }
 });
 
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
   const id = e.target.id;
   if (id === 'attDate' || id === 'attService') {
-    if (ui.att?.dirty && !confirm('저장하지 않은 변경이 있습니다. 바꿀까요?')) {
+    if (ui.att?.dirty && !await ask('저장하지 않은 변경이 있습니다. 바꿀까요?')) {
       e.target.value = id === 'attDate' ? ui.att.date : ui.att.service;
       return;
     }

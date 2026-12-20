@@ -330,3 +330,78 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .vcell { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border: 1px solid var(--bd); border-radius: 10px; color: var(--tx); }
 .vcell span { font-size: .75rem; color: var(--mu); }
 .vcell span.interp { color: #6b4fa0; font-weight: 700; }
+
+/* 확인 창 */
+.ask { position: fixed; inset: 0; z-index: 80; background: rgba(15,25,40,.45); display: grid; place-items: center; padding: 20px; }
+.ask-box { background: #fff; border-radius: 16px; padding: 18px; max-width: 380px; width: 100%; }
+.ask-box p { margin: 0 0 6px; white-space: pre-line; }
+
+/* ================= 넓은 화면 (태블릿 가로·PC) ================= */
+.wide-only { display: none !important; }
+
+@media (min-width: 700px) {
+  main { padding: 18px 20px; }
+  .members { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .members > li:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+  #modal { align-items: center; padding: 20px; }
+  .sheet { max-width: 720px; border-radius: 18px; max-height: 88vh; }
+  .sheet form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .sheet .field.full, .sheet .form-actions { grid-column: 1 / -1; }
+  .form-actions .primary { flex: 0 0 auto; min-width: 160px; }
+  .cal .cell { min-height: 84px; }
+  .ev { font-size: .72rem; padding: 1px 4px; }
+  .att-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+}
+
+@media (min-width: 900px) {
+  :root { --side: 210px; }
+  body { padding-bottom: 30px; padding-left: var(--side); }
+  .top { padding-left: 28px; }
+  .top h1 { font-size: 1.25rem; }
+  .top .brand { display: none; }
+  .tabs::before { content: "🤟 농인선교부"; font-weight: 800; font-size: 1.1rem; color: var(--c); padding: 0 14px 14px; margin-bottom: 6px; border-bottom: 1px solid var(--bd); }
+  /* 하단 탭 → 왼쪽 메뉴 */
+  .tabs {
+    top: 0; bottom: 0; left: 0; right: auto; width: var(--side);
+    flex-direction: column; justify-content: flex-start; gap: 4px;
+    padding: 20px 12px 20px; border-top: 0; border-right: 1px solid var(--bd);
+  }
+  .tabs a { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; height: 48px; padding: 0 14px; border-radius: 12px; font-size: 1rem; }
+  .tabs a.on { background: var(--c2); }
+  .wide-only { display: flex !important; }
+  .top a[href="#/settings"] { display: none; }
+  .fab { bottom: 28px; right: 28px; }
+  .toast { bottom: 40px; }
+
+  main { max-width: 1180px; padding: 22px 28px; }
+  /* 카드 두 단 배치 */
+  body[data-page=home] main, body[data-page=member] main, body[data-page=settings] main,
+  body[data-page=sunday] main, body[data-page=transport] main, body[data-page=zones] main {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start;
+  }
+  body[data-page] main > .card { margin: 0; }
+  main > .seg, main > .monthnav, main > .filters, main > .banner, main > .quick, main > .back,
+  main > .searchbar, main > p, main > h1, main > .table-wrap, main > .card.wide, main > .card.fixed { grid-column: 1 / -1; }
+  .seg { max-width: 520px; }
+  .quick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .members { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .members > li:nth-last-child(3):nth-child(3n+1), .members > li:nth-last-child(2):nth-child(3n+1), .members > li:nth-last-child(2):nth-child(3n+2) { border-bottom: 0; }
+  .year-grid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+  .tgrid { grid-template-columns: 1fr 1fr; }
+  .zone .zn { font-size: 1rem; }
+
+  /* 일정: 달력 왼쪽 크게, 고른 날·이달 일정 오른쪽 */
+  body[data-page=schedule] main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 12px 18px; align-items: start; }
+  body[data-page=schedule] main > * { grid-column: 1 / -1; }
+  body[data-page=schedule] main > .cal { grid-column: 1; grid-row: span 2; }
+  body[data-page=schedule] main > .card { grid-column: 2; }
+  body[data-page=schedule] main > .year-grid { grid-column: 1 / -1; }
+  .cal .cell { min-height: 104px; padding: 4px; }
+  .cal .cell .dn { font-size: .9rem; }
+  .ev { font-size: .76rem; }
+}
+
+@media (min-width: 1300px) {
+  body[data-page=sunday] main, body[data-page=transport] main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .members { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
