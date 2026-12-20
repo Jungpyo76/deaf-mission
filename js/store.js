@@ -1,5 +1,9 @@
 // 데이터 저장소: Firebase(Firestore) 또는 이 기기의 localStorage(체험 모드)
-import { firebaseConfig } from './firebase-config.js';
+import * as cfg from './firebase-config.js';
+
+const { firebaseConfig } = cfg;
+/** 휴대폰 알림(웹 푸시) 키: Firebase 콘솔 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서 */
+export const vapidKey = cfg.vapidKey || '';
 
 export const mode = firebaseConfig && firebaseConfig.apiKey ? 'firebase' : 'local';
 
@@ -111,6 +115,20 @@ async function firebaseBackend() {
       }
       location.reload();
     },
+    /** 이 기기의 알림 토큰 받기 (권한 요청 포함) */
+    async pushToken() {
+      const fm = await import(`${base}/firebase-messaging.js`);
+      if (!(await fm.isSupported())) throw new Error('이 브라우저는 휴대폰 알림을 지원하지 않습니다');
+      const messaging = fm.getMessaging(app);
+      const reg = await navigator.serviceWorker.ready;
+      const token = await fm.getToken(messaging, { vapidKey, serviceWorkerRegistration: reg });
+      if (!token) throw new Error('알림 토큰을 받지 못했습니다');
+      return token;
+    },
+    async dropPushToken() {
+      const fm = await import(`${base}/firebase-messaging.js`);
+      if (await fm.isSupported()) await fm.deleteToken(fm.getMessaging(app)).catch(() => {});
+    },
     async signOut() {
       await fa.signOut(auth);
       location.reload();
@@ -129,3 +147,5 @@ export const update = (...a) => backend.update(...a);
 export const remove = (...a) => backend.remove(...a);
 export const signIn = () => backend.signIn();
 export const signOut = () => backend.signOut();
+export const pushToken = () => (backend.pushToken ? backend.pushToken() : Promise.reject(new Error('체험 모드에서는 휴대폰 알림을 쓸 수 없습니다')));
+export const dropPushToken = () => backend.dropPushToken?.();

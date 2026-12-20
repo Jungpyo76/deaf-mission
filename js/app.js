@@ -118,6 +118,7 @@ const VIEWS = {
   roles: ['역할표', viewRoles],
   transport: ['차량', viewTransport],
   settings: ['설정', viewSettings],
+  notify: ['알림', viewNotify],
 };
 const NAV_OF = { edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
@@ -138,6 +139,7 @@ function render() {
 
 function afterRender(page) {
   if (page === 'members') applyMemberFilter();
+  if (page === 'notify') markNotifySeen(); else updateBell();
 }
 
 const localBanner = () => `
@@ -1571,6 +1573,106 @@ function viewRoles() {
 }
 
 /* ================= 설정 ================= */
+/* ================= 알림 ================= */
+const NOTIFY_BASE = ['공지', '농인선교부', REG]; // 기본으로 켜지는 알림
+const NOTIFY_TIMES = [['eve', '전날 저녁 8시'], ['morn', '당일 아침 7시']];
+function notifyPrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem('dm_notify') || 'null');
+    if (v && Array.isArray(v.cats)) return { cats: v.cats, times: Array.isArray(v.times) ? v.times : ['eve', 'morn'] };
+  } catch { /* 기본값 */ }
+  return { cats: [...NOTIFY_BASE], times: ['eve', 'morn'] };
+}
+async function saveNotifyPrefs(P) {
+  try { localStorage.setItem('dm_notify', JSON.stringify(P)); } catch { /* 저장 못 해도 계속 */ }
+  const token = pushTokenSaved();
+  if (token) await store.update('pushSubs', token, { cats: P.cats, times: P.times, updatedAt: Date.now() }).catch(() => {});
+}
+const pushTokenSaved = () => { try { return localStorage.getItem('dm_push_token') || ''; } catch { return ''; } };
+const notifySeen = () => { try { return JSON.parse(localStorage.getItem('dm_notify_seen') || '{}'); } catch { return {}; } };
+/** 고른 분류의 그날 일정 (고정 일정 포함, 공지 제외) */
+const notifyItemsOn = (day, cats) => [
+  ...(cats.has(REG) ? [...sundayDigest(day), ...weeklyOn(day)] : []),
+  ...allEvents().filter((e) => e.category !== '공지' && cats.has(e.category || '기타') && onDay(e, day)),
+].sort(byDate);
+const freshNotices = () => {
+  const seen = notifySeen().noticeTs || 0;
+  return S.events.filter((e) => e.category === '공지' && (e.createdAt || 0) > seen).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+};
+function notifyCount() {
+  const P = notifyPrefs();
+  const cats = new Set(P.cats);
+  const n = cats.has('공지') ? freshNotices().length : 0;
+  return n + (notifySeen().day === today() ? 0 : notifyItemsOn(today(), cats).length);
+}
+function updateBell() {
+  const b = document.getElementById('bellCount');
+  if (!b) return;
+  const n = user ? notifyCount() : 0;
+  b.textContent = n > 9 ? '9+' : String(n);
+  b.hidden = !n;
+}
+function markNotifySeen() {
+  const ts = Math.max(0, ...S.events.filter((e) => e.category === '공지').map((e) => e.createdAt || 0));
+  try { localStorage.setItem('dm_notify_seen', JSON.stringify({ noticeTs: ts, day: today() })); } catch { /* 무시 */ }
+  updateBell();
+}
+
+function pushState() {
+  const ua = navigator.userAgent;
+  if (store.mode !== 'firebase') return { msg: '체험 모드에서는 휴대폰 알림을 쓸 수 없습니다. 앱 안 알림(🔔)만 동작합니다.' };
+  if (!store.vapidKey) return { msg: '관리자가 알림 키를 아직 설정하지 않았습니다. 지금은 앱을 열면 🔔에서 알림을 볼 수 있습니다.' };
+  if (/KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(ua)) return { msg: '카카오톡·네이버 등 앱 안 브라우저에서는 알림을 받을 수 없습니다. 오른쪽 위 메뉴에서 "다른 브라우저로 열기"(Chrome·Safari)를 눌러 주세요.' };
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+  if (ios && !standalone) return { msg: 'iPhone·iPad는 Safari에서 공유 버튼(⬆) → "홈 화면에 추가"를 한 뒤, 홈 화면의 농인선교부 아이콘으로 열어야 알림을 받을 수 있습니다.' };
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return { msg: '이 브라우저는 휴대폰 알림을 지원하지 않습니다.' };
+  if (Notification.permission === 'denied') return { msg: '이 기기에서 알림이 차단되어 있습니다. 브라우저(또는 휴대폰) 설정 → 사이트 설정 → 알림에서 허용으로 바꿔 주세요.' };
+  if (pushTokenSaved() && Notification.permission === 'granted') return { on: true };
+  return { can: true };
+}
+
+function viewNotify() {
+  const P = notifyPrefs();
+  const cats = new Set(P.cats);
+  const t = today();
+  const fresh = cats.has('공지') ? freshNotices() : [];
+  const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(t, i)).map((d) => [d, notifyItemsOn(d, cats)]).filter(([, l]) => l.length);
+  const dayName = (d) => (d === t ? '오늘' : d === addDays(t, 1) ? '내일' : fmtLong(d));
+  const others = EVENT_CATS.filter((c) => !NOTIFY_BASE.includes(c) && c !== '공지');
+  const catBtn = (c) => `<button class="fchip pick ${cats.has(c) ? 'on' : ''}" data-act="notifyCat" data-v="${esc(c)}" aria-pressed="${cats.has(c)}">${cats.has(c) ? '🔔' : '🔕'} ${esc(c)}</button>`;
+  const ps = pushState();
+  return `
+    <section class="card">
+      <h2>📢 새 공지 ${fresh.length || ''}</h2>
+      ${fresh.length ? `<ul class="list">${fresh.map(eventLi).join('')}</ul>` : empty(cats.has('공지') ? '새 공지가 없습니다' : '공지 알림이 꺼져 있습니다')}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>🔔 다가오는 일정 알림</h2><a href="#/schedule" class="more">달력</a></div>
+      ${days.length ? days.map(([d, l]) => `<h3 class="dayhead">${dayName(d)}</h3><ul class="list">${l.map(eventLi).join('')}</ul>`).join('') : empty('7일 안에 알림 받을 일정이 없습니다')}
+    </section>
+
+    <section class="card">
+      <h2>알림 받을 일정</h2>
+      <p class="muted small">기본 알림</p>
+      <div class="catf filters" role="group" aria-label="기본 알림">${['공지', ...NOTIFY_BASE.slice(1)].map(catBtn).join('')}</div>
+      <p class="muted small">선택 알림 · 필요한 것만 켜세요</p>
+      <div class="catf filters" role="group" aria-label="선택 알림">${others.map(catBtn).join('')}</div>
+      <p class="muted small" style="margin-top:12px">알림 시간</p>
+      <div class="catf filters" role="group" aria-label="알림 시간">${NOTIFY_TIMES.map(([k, l]) => `<button class="fchip pick ${P.times.includes(k) ? 'on' : ''}" data-act="notifyTime" data-v="${k}" aria-pressed="${P.times.includes(k)}">${esc(l)}</button>`).join('')}</div>
+      <p class="muted small">새 공지는 올라온 뒤 1시간 안에 알려 드립니다. 이 설정은 기기마다 따로 저장됩니다.</p>
+    </section>
+
+    <section class="card">
+      <h2>📱 이 기기에서 휴대폰 알림</h2>
+      ${ps.on ? `<p>✅ 이 기기에서 알림을 받고 있습니다.</p>
+        <div class="row small-btns"><button class="ghost small" data-act="testPush">테스트 알림 보기</button><button class="ghost small" data-act="disablePush">이 기기 알림 끄기</button></div>`
+        : ps.can ? `<p class="small">앱을 닫아 두어도 휴대폰에 알림이 옵니다.</p><button class="primary" data-act="enablePush">🔔 이 기기에서 알림 받기</button>`
+        : `<p class="small">${esc(ps.msg)}</p>`}
+    </section>`;
+}
+
 function viewSettings() {
   const fb = store.mode === 'firebase';
   return `
@@ -1590,6 +1692,12 @@ function viewSettings() {
         ${a.id === user.email ? chip('나') : `<button class="ghost small" data-act="removeAllowed" data-id="${esc(a.id)}">삭제</button>`}</li>`).join('')}</ul>
       <button class="ghost" data-act="addAllowed">＋ 봉사자 추가</button>
     </section>` : ''}
+
+    <section class="card">
+      <h2>🔔 알림</h2>
+      <p class="small">공지·농인선교부 일정은 기본으로 알려 드리고, 다른 일정은 골라서 받을 수 있습니다.</p>
+      <a href="#/notify" class="ghost small">알림 설정</a>
+    </section>
 
     <section class="card">
       <h2>주일 고정 일정</h2>
@@ -1716,6 +1824,48 @@ async function sampleData(silent = false) {
 
 /* ================= 이벤트 처리 ================= */
 const ACTIONS = {
+  notifyCat: (el) => {
+    const P = notifyPrefs();
+    const c = el.dataset.v;
+    P.cats = P.cats.includes(c) ? P.cats.filter((x) => x !== c) : [...P.cats, c];
+    saveNotifyPrefs(P); render();
+  },
+  notifyTime: (el) => {
+    const P = notifyPrefs();
+    const k = el.dataset.v;
+    P.times = P.times.includes(k) ? P.times.filter((x) => x !== k) : [...P.times, k];
+    saveNotifyPrefs(P); render();
+  },
+  enablePush: async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('알림이 허용되지 않았습니다'); render(); return; }
+      toast('알림을 연결하는 중…');
+      const token = await store.pushToken();
+      const P = notifyPrefs();
+      await store.set('pushSubs', token, { token, email: user.email, name: user.name || '', cats: P.cats, times: P.times, ua: navigator.userAgent.slice(0, 150), updatedAt: Date.now() });
+      try { localStorage.setItem('dm_push_token', token); } catch { /* 무시 */ }
+      toast('이 기기에서 알림을 받습니다');
+    } catch (e) {
+      console.error(e);
+      toast('알림 연결 실패: ' + e.message);
+    }
+    render();
+  },
+  disablePush: async () => {
+    const token = pushTokenSaved();
+    if (token) await store.remove('pushSubs', token).catch(() => {});
+    await store.dropPushToken();
+    try { localStorage.removeItem('dm_push_token'); } catch { /* 무시 */ }
+    toast('이 기기 알림을 껐습니다');
+    render();
+  },
+  testPush: async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification('🔔 농인선교부 테스트 알림', { body: '이 기기에서 알림을 받을 수 있습니다.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: '#/notify' } });
+    } catch (e) { toast('알림 표시 실패: ' + e.message); }
+  },
   signin: () => store.signIn().catch((e) => toast('로그인 실패: ' + e.message)),
   signout: () => store.signOut(),
   print: () => { try { window.print(); } catch { toast('인쇄는 휴대폰·PC 브라우저에서 열었을 때 됩니다'); } },
