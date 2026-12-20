@@ -668,7 +668,8 @@ const DOW = '일월화수목금토';
 const REG = '농인선교부 정기';
 const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAULT_WEEKLY;
 /** 그날의 주중 고정 일정 (달력 표시용 가상 일정) */
-const weeklyOn = (day) => weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
+/** 대전도집회 기간에는 주중 고정 일정(수요말씀·봉사자 교제)을 쉼 */
+const weeklyOn = (day) => revivalOn(day) ? [] : weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
   .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: REG, virtual: 'weekly' }));
 
 /** 주일 고정 일정 (봉사자 모임 · 말씀 예배 · 오후 교제) — 주일 순서 설정에서 만들어짐 */
