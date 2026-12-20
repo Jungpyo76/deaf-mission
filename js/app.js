@@ -121,7 +121,7 @@ const VIEWS = {
   schedule: ['일정', viewSchedule],
   sunday: ['주일 순서', viewSunday],
   roles: ['역할표', viewRoles],
-  transport: ['차량', viewTransport],
+  transport: ['수송', viewTransport],
   settings: ['설정', viewSettings],
   notify: ['알림', viewNotify],
   minutes: ['회의록', viewMinutes],
@@ -506,8 +506,8 @@ const MEMBER_FIELDS = () => [
   { name: 'phone', label: '연락처 (문자·영상통화)', type: 'tel', placeholder: '010-0000-0000' },
   { name: 'comm', label: '의사소통 방법', type: 'checks', options: COMM },
   { name: 'family', label: '가족·보호자 연락처', placeholder: '예: 딸 김OO 010-...' },
-  { name: 'pickup', label: '🌅 차량 타는 곳 (아침)', type: 'select', options: ['', ...(transportCfg().pickup || []).map((p) => p.name)] },
-  { name: 'dropoff', label: '🌇 차량 내리는 곳 (오후)', type: 'select', options: ['', ...(transportCfg().dropoff || []).map((p) => p.name)] },
+  { name: 'pickup', label: '🌅 수송 타는 곳 (아침)', type: 'select', options: ['', ...(transportCfg().pickup || []).map((p) => p.name)] },
+  { name: 'dropoff', label: '🌇 수송 내리는 곳 (오후)', type: 'select', options: ['', ...(transportCfg().dropoff || []).map((p) => p.name)] },
   { name: 'address', label: '주소' },
   { name: 'registered', label: '등록일', type: 'date' },
   { name: 'note', label: '메모', type: 'textarea' },
@@ -562,7 +562,7 @@ function viewMember(id) {
         <a class="cbtn" href="tel:${tel}">📹 영상·전화</a>
       </div>` : ''}
       ${(m.comm || []).length ? `<div class="chips">${m.comm.map((c) => chip(c)).join('')}</div>` : ''}
-      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('차량 타는 곳', m.pickup)}${row('차량 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
+      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
 
@@ -1238,7 +1238,7 @@ function sundaySubTabs(on) {
   return `<div class="seg">
     <a href="#/sunday" class="${on === 'sunday' ? 'on' : ''}">주일 순서</a>
     <a href="#/roles" class="${on === 'roles' ? 'on' : ''}">역할표</a>
-    <a href="#/transport" class="${on === 'transport' ? 'on' : ''}">차량</a>
+    <a href="#/transport" class="${on === 'transport' ? 'on' : ''}">수송</a>
   </div>`;
 }
 
@@ -1398,7 +1398,7 @@ function templateForm() {
   });
 }
 
-/* ================= 차량 수송 ================= */
+/* ================= 수송 ================= */
 const DEFAULT_TRANSPORT = {
   pickup: [
     { name: '경산터미널', time: '09:00', driver: '' },
@@ -1468,11 +1468,11 @@ function viewTransport() {
     ${sundaySubTabs('transport')}
     <div class="monthnav">
       <button class="icon" data-act="sundayMonth" data-d="-1" aria-label="이전 달">◀</button>
-      <b>${y}년 ${m}월 차량</b>
+      <b>${y}년 ${m}월 수송</b>
       <button class="icon" data-act="sundayMonth" data-d="1" aria-label="다음 달">▶</button>
       <button class="ghost small" data-act="print">🖨</button>
     </div>
-    <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 차량 운행표</h1>
+    <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 수송 운행표</h1>
     ${sundays.map((date) => `<section class="card sunday ${date === nextSunday() ? 'cur' : ''}">
       <div class="card-head"><h2>${fmt(date)}</h2><button class="ghost small" data-act="editTransport" data-date="${date}">운전자 지정</button></div>
       <div class="tgrid">${transportBlock(date, 'pickup')}${transportBlock(date, 'dropoff')}</div>
@@ -1483,7 +1483,7 @@ function viewTransport() {
       ${people.length ? `<div class="chips">${people.map(([p, n]) => chip(`${p} ${n}`)).join('')}</div>` : empty('운전자가 정해지지 않았습니다')}
     </section>
     <section class="card">
-      <div class="small">지점·시간·기본 운전자는 <a href="#/settings">설정 → 차량 지점</a>에서 바꿉니다.
+      <div class="small">지점·시간·기본 운전자는 <a href="#/settings">설정 → 수송 지점</a>에서 바꿉니다.
       성도별 타는 곳·내리는 곳은 성도 정보에서 정합니다.${noPoint ? ` <span class="muted">(지점 미지정 성도 ${noPoint}명)</span>` : ''}</div>
     </section>`;
 }
@@ -1500,10 +1500,10 @@ function transportForm(date) {
     values[name] = driverFor(date, kind, pt).name;
     values[`${name}t`] = timeFor(date, kind, pt).time;
   }));
-  fields.push({ name: 'transportNote', label: '차량 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
+  fields.push({ name: 'transportNote', label: '수송 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
   values.transportNote = S.sundays.find((x) => x.id === date)?.transportNote || '';
   openForm({
-    title: `${fmtLong(date)} 차량`,
+    title: `${fmtLong(date)} 수송`,
     fields, values,
     onSubmit: async (d) => {
       const transport = {};
@@ -1532,7 +1532,7 @@ function transportCfgForm() {
   const parseLines = (t) => t.split('\n').map((l) => l.split(',').map((x) => x.trim())).filter((a) => a[0])
     .map(([name, time = '', driver = '']) => ({ name, time, driver }));
   openForm({
-    title: '차량 지점',
+    title: '수송 지점',
     fields: [
       { name: 'pickup', label: '🌅 아침 픽업 지점 — 한 줄에 하나: 지점, 시간, 기본 운전자', type: 'textarea', rows: 5, placeholder: '경산터미널, 09:20, 김OO\n둔산, 09:40\n상인동' },
       { name: 'dropoff', label: '🌇 오후 하차 지점 — 한 줄에 하나: 지점, 시간, 기본 운전자', type: 'textarea', rows: 5, placeholder: '반야월, 15:00, 이OO\n경산터미널' },
@@ -1637,7 +1637,7 @@ function minuteForm(mn, preset = {}) {
       { name: 'title', label: '제목', placeholder: '비우면 일정 이름으로' },
       { name: 'attendees', label: '참석자 (봉사자)', type: 'checks', options: vols },
       { name: 'guests', label: '그 밖의 참석자', placeholder: '예: 담임목사, 구역장 이상전' },
-      { name: 'agenda', label: '안건', type: 'textarea', rows: 3, placeholder: '1. 행사 준비\n2. 차량 배정' },
+      { name: 'agenda', label: '안건', type: 'textarea', rows: 3, placeholder: '1. 행사 준비\n2. 수송 배정' },
       { name: 'content', label: '회의 내용', type: 'textarea', rows: 5 },
       { name: 'decisions', label: '결정 사항', type: 'textarea', rows: 3 },
       { name: 'todos', label: '할 일 (한 줄에 하나: 할 일 / 담당자 / 기한)', type: 'textarea', rows: 3, placeholder: '현수막 주문 / 정정표 / 2027-01-10\n간식 준비 / 장현숙' },
@@ -1911,7 +1911,7 @@ function viewSettings() {
     </section>
 
     <section class="card">
-      <h2>차량 지점</h2>
+      <h2>수송 지점</h2>
       ${transportSummary()}
       <button class="ghost small" data-act="editTransportCfg">수정</button>
     </section>
@@ -1986,7 +1986,7 @@ async function sampleData(silent = false) {
   const names = [['김은혜', '1구역', ['수어', '문자'], '어머니회'], ['이소망', '1구역', ['수어', '영상통화'], '청년회'], ['박믿음', '2구역', ['수어', '필담'], '은장회'],
     ['최사랑', '2구역', ['구화', '문자'], '봉사회'], ['정기쁨', '1구역', ['수어'], '봉사회'], ['한평안', '2구역', ['수어', '영상통화'], '은장회']];
   await store.add('members', { name: '오다감', kind: '봉사자', position: '통역', status: '출석', comm: [] });
-  await store.add('members', { name: '임섬김', kind: '봉사자', position: '차량', status: '출석', comm: [] });
+  await store.add('members', { name: '임섬김', kind: '봉사자', position: '수송', status: '출석', comm: [] });
   const ids = [];
   if (!S.config.find((x) => x.key === 'transport')) {
     await store.set('config', 'transport', { key: 'transport', value: {
@@ -2028,7 +2028,7 @@ async function sampleData(silent = false) {
     const last = lastSunday();
     const vols = S.members.filter((m) => !isDeaf(m)).map((m) => m.name);
     await store.add('minutes', { date: last, eventId: `s-1-${last}`, eventTitle: '봉사자 모임', kind: '봉사자 모임', title: '봉사자 모임', attendees: vols, guests: '담당 전도사',
-      agenda: '1. 감사 예배 준비\n2. 차량 운행', content: '감사 예배 통역은 2명이 번갈아 하기로 함. 수련회 장소 답사 필요.',
+      agenda: '1. 감사 예배 준비\n2. 수송 운행', content: '감사 예배 통역은 2명이 번갈아 하기로 함. 수련회 장소 답사 필요.',
       decisions: '감사 예배 통역: 오다감 · 임섬김 교대', todos: [{ text: '수련회 장소 답사', who: '임섬김', due: addDays(today(), 7), done: false }, { text: '간식 주문', who: '오다감', due: '', done: true }], writer: '오다감' });
   }
   if (!silent) toast('예시 데이터를 넣었습니다');
