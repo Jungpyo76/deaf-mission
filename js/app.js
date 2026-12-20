@@ -662,7 +662,7 @@ function viewStats() {
 /* ================= 주중 고정 일정 ================= */
 const DEFAULT_WEEKLY = [
   { dow: 3, time: '19:00', title: '수요말씀' },
-  { dow: 4, time: '', title: '봉사자 교제' },
+  { dow: 4, time: '19:30', title: '봉사자 교제' },
 ];
 const DOW = '일월화수목금토';
 const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAULT_WEEKLY;
