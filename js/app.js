@@ -16,10 +16,10 @@ const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
 const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 const SERVICES = ['주일예배', '오후예배', '수요말씀', '봉사자 교제', '금요기도회', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
-const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'config'];
+const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
 
 /* ================= 상태 ================= */
-const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], config: [], allowed: [] };
+const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], allowed: [] };
 let user = null;
 const ui = {
   memberSearch: '',
@@ -119,8 +119,10 @@ const VIEWS = {
   transport: ['차량', viewTransport],
   settings: ['설정', viewSettings],
   notify: ['알림', viewNotify],
+  minutes: ['회의록', viewMinutes],
+  minute: ['회의록', viewMinute],
 };
-const NAV_OF = { edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -354,6 +356,11 @@ function viewHome() {
       <div class="card-head"><h2>📅 다가오는 일정</h2><a href="#/schedule" class="more">달력</a></div>
       ${upcoming.length ? `<ul class="list">${upcoming.map(eventLi).join('')}</ul>` : empty('예정된 일정이 없습니다')}
     </section>
+
+    ${openTodos().length ? `<section class="card">
+      <div class="card-head"><h2>📌 회의 할 일 ${openTodos().length}</h2><a href="#/minutes" class="more">회의록</a></div>
+      <ul class="list">${openTodos().slice(0, 4).map((t) => todoLi(t, true)).join('')}</ul>
+    </section>` : ''}
 
     <section class="card">
       <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/attendance" class="more">출석 체크</a></div>
@@ -881,11 +888,7 @@ function courseForm(c) {
 }
 
 function eduSeg() {
-  return `<div class="seg">
-    <button data-act="schedView" data-v="month">월별</button>
-    <button data-act="schedView" data-v="year">연간</button>
-    <a href="#/edu" class="on">수어교육</a>
-  </div>`;
+  return schedTabs('edu');
 }
 
 function viewEdu(id) {
@@ -983,7 +986,8 @@ function eventLi(e) {
     <div class="date-badge cat-${catKey(e.category)}">${range}</div>
     <div class="grow"><div><b>${esc(e.title)}</b> ${chip(e.category || '기타', 'tiny cat-' + catKey(e.category))}</div>
     <div class="muted small">${esc([e.time, e.place].filter(Boolean).join(' · '))}</div>
-    ${e.note ? `<div class="small clamp">${esc(e.note)}</div>` : ''}</div></li>`;
+    ${e.note ? `<div class="small clamp">${esc(e.note)}</div>` : ''}
+    ${e.id && S.minutes.length ? minutesOf(e.id).map((mn) => `<a href="#/minute/${mn.id}" class="mlink">📝 회의록${mn.title && mn.title !== e.title ? ` · ${esc(mn.title)}` : ''}</a>`).join(' ') : ''}</div></li>`;
 }
 
 function eventForm(e, preset = {}) {
@@ -1031,11 +1035,7 @@ function catFilter() {
 function viewSchedule() {
   const s = ui.sched;
   return `
-    <div class="seg">
-      <button class="${s.view === 'month' ? 'on' : ''}" data-act="schedView" data-v="month">월별</button>
-      <button class="${s.view === 'year' ? 'on' : ''}" data-act="schedView" data-v="year">연간</button>
-      <a href="#/edu">수어교육</a>
-    </div>
+    ${schedTabs(s.view)}
     ${catFilter()}
     ${s.view === 'month' ? monthView() : yearView()}
     ${fab('addEvent', '일정 추가')}`;
@@ -1061,6 +1061,7 @@ function monthView() {
       ${evs.slice(0, 2).map((e) => `<span class="ev cat-${catKey(e.category)}">${esc(e.title)}</span>`).join('')}
       ${evs.length > 2 ? `<span class="evmore">+${evs.length - 2}</span>` : ''}
       ${hasRole ? '<span class="rdot" title="역할 배정"></span>' : ''}
+      ${minutesOn(day).length ? '<span class="mdot" title="회의록">📝</span>' : ''}
     </button>`);
   }
   const selEvents = dayEvents(sel);
@@ -1082,7 +1083,11 @@ function monthView() {
       <div class="card-head"><h2>${fmtLong(sel)}</h2><button class="ghost small" data-act="addEvent">＋ 일정</button></div>
       ${selEvents.length ? `<ul class="list">${selEvents.map(eventLi).join('')}</ul>` : empty('일정 없음')}
       ${selRoles.length ? `<div class="chips">${selRoles.map((r) => chip(`${r.role}: ${r.person}`, 'role')).join('')}</div>` : ''}
-      ${weekday(sel) === '일' ? `<button class="ghost small" data-act="gotoSunday" data-date="${sel}">🙌 이 주일 순서 보기</button>` : ''}
+      ${minutesOn(sel).length ? `<h3 class="dayhead">📝 회의록</h3><ul class="list">${minutesOn(sel).map(minuteLi).join('')}</ul>` : ''}
+      <div class="row small-btns">
+        ${weekday(sel) === '일' ? `<button class="ghost small" data-act="gotoSunday" data-date="${sel}">🙌 이 주일 순서 보기</button>` : ''}
+        <button class="ghost small" data-act="addMinute" data-date="${sel}">📝 회의록 쓰기</button>
+      </div>
     </section>
     <section class="card">
       <h2>${m}월 일정 ${inMonth.length}</h2>
@@ -1587,6 +1592,126 @@ function viewRoles() {
 }
 
 /* ================= 설정 ================= */
+/* ================= 회의록 ================= */
+const MEETING_KINDS = ['봉사자 모임', '봉사자 교제', '임원 회의', '구역장 모임', '농인회 회의', '기타'];
+const minutesOf = (eventId) => S.minutes.filter((x) => x.eventId && x.eventId === eventId);
+const minutesOn = (day) => S.minutes.filter((x) => x.date === day);
+const volunteerNames = () => S.members.filter((m) => !isDeaf(m) && m.status !== '이사·전출').sort(byName).map((m) => m.name);
+/** 분류 필터와 상관없이 그날의 모든 일정 (회의록 연결용) */
+const allOn = (day) => [...regularOn(day), ...allEvents().filter((e) => e.category !== '공지' && onDay(e, day))].sort(byDate);
+const MEETING_RE = /회의|모임|교제|협의|위원/;
+const guessKind = (title = '') => MEETING_KINDS.find((k) => title.includes(k)) || (/회의/.test(title) ? '임원 회의' : '기타');
+const todoLine = (t) => [t.text, t.who || (t.due ? '-' : ''), t.due].filter(Boolean).join(' / ');
+function parseTodos(text, old = []) {
+  return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [t, who = '', due = ''] = l.split('/').map((x) => x.trim());
+    const prev = old.find((o) => o.text === t);
+    return { text: t, who: who === '-' ? '' : who, due, done: !!prev?.done };
+  });
+}
+const openTodos = () => S.minutes.flatMap((mn) => (mn.todos || []).map((t, i) => ({ ...t, i, mn }))).filter((t) => !t.done)
+  .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (b.mn.date || '').localeCompare(a.mn.date || ''));
+
+function minuteForm(mn, preset = {}) {
+  const v = mn || preset;
+  const day = v.date || today();
+  const evs = allOn(day);
+  const vols = volunteerNames();
+  const others = (v.attendees || []).filter((n) => !vols.includes(n));
+  openForm({
+    title: mn ? '회의록 수정' : `회의록 쓰기 · ${fmt(day)}`,
+    fields: [
+      { name: 'eventId', label: '연결할 일정', type: 'select', options: [{ value: '', label: '연결 안 함' }, ...evs.map((e) => ({ value: e.id, label: `${e.time ? `${e.time} ` : ''}${e.title}` }))] },
+      { name: 'date', label: '날짜', type: 'date', required: true },
+      { name: 'kind', label: '회의 종류', type: 'select', options: MEETING_KINDS },
+      { name: 'title', label: '제목', placeholder: '비우면 일정 이름으로' },
+      { name: 'attendees', label: '참석자 (봉사자)', type: 'checks', options: vols },
+      { name: 'guests', label: '그 밖의 참석자', placeholder: '예: 담임목사, 구역장 이상전' },
+      { name: 'agenda', label: '안건', type: 'textarea', rows: 3, placeholder: '1. 성탄 행사 준비\n2. 차량 배정' },
+      { name: 'content', label: '회의 내용', type: 'textarea', rows: 5 },
+      { name: 'decisions', label: '결정 사항', type: 'textarea', rows: 3 },
+      { name: 'todos', label: '할 일 (한 줄에 하나: 할 일 / 담당자 / 기한)', type: 'textarea', rows: 3, placeholder: '현수막 주문 / 정정표 / 2027-01-10\n간식 준비 / 장현숙' },
+      { name: 'writer', label: '기록자' },
+    ],
+    values: {
+      ...v, date: day, kind: v.kind || guessKind(evs.find((e) => e.id === v.eventId)?.title),
+      guests: [v.guests, ...others].filter(Boolean).join(', '), todos: (v.todos || []).map(todoLine).join('\n'),
+      writer: v.writer || user?.name || '',
+    },
+    onSubmit: async (d) => {
+      const ev = allOn(d.date).find((e) => e.id === d.eventId);
+      const data = { ...d, eventId: ev ? d.eventId : '', eventTitle: ev ? ev.title : '', todos: parseTodos(d.todos, mn?.todos),
+        title: d.title || ev?.title || d.kind, updatedAt: Date.now() };
+      if (mn) await store.update('minutes', mn.id, data);
+      else location.hash = `#/minute/${await store.add('minutes', data)}`;
+    },
+    onDelete: mn ? async () => { await store.remove('minutes', mn.id); location.hash = '#/minutes'; } : null,
+  });
+}
+
+function minuteLi(mn) {
+  const todos = mn.todos || [];
+  const left = todos.filter((t) => !t.done).length;
+  return `<li><a href="#/minute/${mn.id}" class="row">
+    <div class="date-badge">${fmt(mn.date)}</div>
+    <div class="grow"><div><b>${esc(mn.title || mn.kind)}</b> ${chip(mn.kind || '회의', 'tiny')}</div>
+      <div class="muted small clamp">${esc(mn.decisions || mn.agenda || mn.content || '')}</div>
+      ${todos.length ? `<div class="small">${left ? `할 일 ${left}개 남음` : '✅ 할 일 완료'}</div>` : ''}</div></a></li>`;
+}
+const todoLi = (t, withSrc = false) => `<li class="row todo ${t.done ? 'done' : ''}">
+  <button class="tick" data-act="toggleTodo" data-id="${t.mn.id}" data-i="${t.i}" aria-pressed="${!!t.done}" aria-label="완료 표시">${t.done ? '✓' : ''}</button>
+  <div class="grow"><div>${esc(t.text)}</div>
+    <div class="muted small">${esc([t.who, t.due && `~${fmt(t.due)}`].filter(Boolean).join(' · '))}${withSrc ? ` · <a href="#/minute/${t.mn.id}">${esc(fmt(t.mn.date))} ${esc(t.mn.title || '')}</a>` : ''}</div></div></li>`;
+
+function viewMinutes() {
+  const kind = ui.minKind || '전체';
+  const list = [...S.minutes].filter((x) => kind === '전체' || x.kind === kind).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const todos = openTodos();
+  const kinds = MEETING_KINDS.filter((k) => S.minutes.some((x) => x.kind === k));
+  let month = '';
+  return `
+    ${schedTabs('minutes')}
+    ${todos.length ? `<section class="card"><h2>📌 남은 할 일 ${todos.length}</h2><ul class="list">${todos.slice(0, 8).map((t) => todoLi(t, true)).join('')}</ul></section>` : ''}
+    ${kinds.length > 1 ? `<div class="filters" role="group" aria-label="회의 종류">${['전체', ...kinds].map((k) => `<button class="fchip ${kind === k ? 'on' : ''}" data-act="minKind" data-v="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
+    <section class="card">
+      <h2>회의록 ${list.length}</h2>
+      ${list.length ? list.map((mn) => {
+        const m = (mn.date || '').slice(0, 7);
+        const head = m !== month ? `${month ? '</ul>' : ''}<h3 class="dayhead">${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월</h3><ul class="list">` : '';
+        month = m;
+        return head + minuteLi(mn);
+      }).join('') + '</ul>' : empty('아직 회의록이 없습니다. 일정 달력에서 날짜를 누르고 "회의록 쓰기"를 누르거나 ＋ 버튼으로 쓰세요.')}
+    </section>
+    ${fab('addMinute', '회의록 쓰기')}`;
+}
+
+function viewMinute(id) {
+  const mn = S.minutes.find((x) => x.id === id);
+  if (!mn) return empty('회의록을 찾을 수 없습니다') + '<p class="center"><a href="#/minutes">← 회의록</a></p>';
+  const ev = mn.eventId ? allOn(mn.date).find((e) => e.id === mn.eventId) : null;
+  const todos = (mn.todos || []).map((t, i) => ({ ...t, i, mn }));
+  const block = (h, v) => (v ? `<h3>${h}</h3><div class="note pre">${esc(v)}</div>` : '');
+  return `
+    <a href="#/minutes" class="back no-print">← 회의록</a>
+    <section class="card minute">
+      <div class="card-head"><h2>${esc(mn.title || mn.kind)}</h2>
+        <span class="no-print"><button class="ghost small" data-act="print">🖨</button> <button class="ghost small" data-act="editMinute" data-id="${mn.id}">수정</button></span></div>
+      <div class="muted">${fmtLong(mn.date)} · ${esc(mn.kind || '')}</div>
+      ${mn.eventTitle ? `<p class="small">📅 연결된 일정: <a href="#" data-act="gotoDay" data-date="${mn.date}">${esc(ev ? `${ev.time ? `${ev.time} ` : ''}${ev.title}` : mn.eventTitle)}</a></p>` : ''}
+      ${(mn.attendees || []).length || mn.guests ? `<h3>참석자 ${(mn.attendees || []).length + (mn.guests ? mn.guests.split(/[,，]/).filter((x) => x.trim()).length : 0)}명</h3>
+        <div class="chips">${(mn.attendees || []).map((n) => chip(n)).join('')}${mn.guests ? mn.guests.split(/[,，]/).map((n) => n.trim()).filter(Boolean).map((n) => chip(n, 'vol')).join('') : ''}</div>` : ''}
+      ${block('안건', mn.agenda)}${block('회의 내용', mn.content)}${block('결정 사항', mn.decisions)}
+      ${todos.length ? `<h3>할 일</h3><ul class="list">${todos.map((t) => todoLi(t)).join('')}</ul>` : ''}
+      ${mn.writer ? `<p class="muted small" style="margin-top:12px">기록: ${esc(mn.writer)}</p>` : ''}
+    </section>`;
+}
+const schedTabs = (on) => `<div class="seg">
+  <a href="#/schedule" class="${on === 'month' ? 'on' : ''}" data-act="schedView" data-v="month">월별</a>
+  <a href="#/schedule" class="${on === 'year' ? 'on' : ''}" data-act="schedView" data-v="year">연간</a>
+  <a href="#/edu" class="${on === 'edu' ? 'on' : ''}">수어교육</a>
+  <a href="#/minutes" class="${on === 'minutes' ? 'on' : ''}">회의록</a>
+</div>`;
+
 /* ================= 알림 ================= */
 const NOTIFY_BASE = ['공지', '농인선교부', REG]; // 기본으로 켜지는 알림
 const NOTIFY_TIMES = [['eve', '전날 저녁 8시'], ['morn', '당일 아침 7시']];
@@ -1833,6 +1958,13 @@ async function sampleData(silent = false) {
     const sessions = TOPICS[8].map((topic, i) => ({ no: i + 1, topic, status: '예정', present: [], note: '' }));
     await store.add('courses', { ...c, sessions: reschedule(c, sessions) });
   }
+  {
+    const last = lastSunday();
+    const vols = S.members.filter((m) => !isDeaf(m)).map((m) => m.name);
+    await store.add('minutes', { date: last, eventId: `s-1-${last}`, eventTitle: '봉사자 모임', kind: '봉사자 모임', title: '봉사자 모임', attendees: vols, guests: '담당 전도사',
+      agenda: '1. 성탄 감사 예배 준비\n2. 차량 운행', content: '성탄 예배 통역은 2명이 번갈아 하기로 함. 수련회 장소 답사 필요.',
+      decisions: '성탄 예배 통역: 오다감 · 임섬김 교대', todos: [{ text: '수련회 장소 답사', who: '임섬김', due: addDays(today(), 7), done: false }, { text: '성탄 간식 주문', who: '오다감', due: '', done: true }], writer: '오다감' });
+  }
   if (!silent) toast('예시 데이터를 넣었습니다');
 }
 
@@ -1964,6 +2096,25 @@ const ACTIONS = {
     if (o.has(c)) o.delete(c); else o.add(c);
     saveCats();
     render();
+  },
+  addMinute: (el) => {
+    const day = el.dataset.date || (location.hash.startsWith('#/schedule') ? ui.sched.sel : today());
+    const evs = allOn(day);
+    const ev = evs.find((e) => MEETING_RE.test(e.title)) || null;
+    minuteForm(null, { date: day, eventId: ev?.id || '' });
+  },
+  editMinute: (el) => minuteForm(S.minutes.find((x) => x.id === el.dataset.id)),
+  toggleTodo: async (el) => {
+    const mn = S.minutes.find((x) => x.id === el.dataset.id);
+    if (!mn) return;
+    const todos = (mn.todos || []).map((t, i) => (i === Number(el.dataset.i) ? { ...t, done: !t.done } : t));
+    await store.update('minutes', mn.id, { todos });
+  },
+  minKind: (el) => { ui.minKind = el.dataset.v; render(); },
+  gotoDay: (el) => {
+    const d = parse(el.dataset.date);
+    Object.assign(ui.sched, { view: 'month', y: d.getFullYear(), m: d.getMonth() + 1, sel: el.dataset.date });
+    location.hash = '#/schedule';
   },
   catMore: () => {
     ui.sched.catOpen = !ui.sched.catOpen;

@@ -451,3 +451,13 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .catwrap.fits .catf { -webkit-mask-image: none; mask-image: none; }
 .catwrap.fits .catmore { display: none; }
 .catmore { flex: none; margin-top: 10px; white-space: nowrap; min-height: 34px; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--bd); background: #fff; color: var(--c); font-size: .82rem; font-weight: 600; }
+
+/* 회의록 */
+.mlink { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: #fff7e0; color: #7a5a00; font-size: .8rem; text-decoration: none; }
+.mdot { position: absolute; bottom: 2px; right: 3px; font-size: .62rem; line-height: 1; }
+.minute h3 { font-size: .92rem; color: var(--c); margin: 16px 0 6px; }
+.note.pre { white-space: pre-wrap; }
+.todo .tick { width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--bd); background: #fff; color: #fff; font-weight: 700; flex: none; display: grid; place-items: center; }
+.todo.done .tick { background: #2e8b57; border-color: #2e8b57; }
+.todo.done .grow > div:first-child { text-decoration: line-through; color: #888; }
+@media print { .no-print, .tabs, .top, .fab { display: none !important; } }
