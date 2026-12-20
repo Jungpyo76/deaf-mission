@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test tests/unit/*.test.js",
     "test:rules": "firebase emulators:exec --only firestore --project demo-deaf-mission \"node --test tests/rules/*.test.js\"",
-    "test:e2e": "node tests/e2e/run.mjs"
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test:notify": "firebase emulators:exec --only firestore --project demo-deaf-mission \"node tests/notify/run.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

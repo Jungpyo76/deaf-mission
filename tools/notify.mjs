@@ -1,12 +1,22 @@
-// 농인선교부 휴대폰 알림 보내기 (GitHub Actions에서 매시간 실행)
-// - 새 공지: 올라온 뒤 다음 실행 때 바로
-// - 일정: 전날 저녁 8시(내일 일정), 당일 아침 7시(오늘 일정) — 한국 시간
+// 농인선교부 휴대폰 알림 보내기 (GitHub Actions에서 매시간 실행 — 정확한 시각은 보장되지 않음)
+// - 새 공지: 올라온 뒤 다음 실행 때 (잠금 화면에는 제목만, 본문은 앱에서)
+// - 일정: 전날 저녁 8시 이후(내일 일정), 당일 아침 7~12시(오늘 일정) — 한국 시간
+// - 등록·활성 계정의 기기에만 보냄. 날짜+종류+기기별로 기록해 중복 없이, 실패한 기기만 재시도(최대 3번)
+// - 무효 토큰은 그 기기만 정리. 로그에는 이메일·토큰·본문을 남기지 않음(익명 기기 ID만)
+// 모드: auto(평소) | dry(보내지도 쓰지도 않음) | test(NOTIFY_TEST_DEVICE로 지정한 기기에만 테스트 알림)
 // 필요한 비밀값: FIREBASE_SERVICE_ACCOUNT (Firebase 서비스 계정 JSON 전체)
 // 외부 패키지 없이 Node 20 내장 기능만 씁니다.
 import crypto from 'node:crypto';
+import { makeSchedule, eligibleSubs, classify, deviceId, planRun, settle, pruneSent, kstNow } from './notify-core.mjs';
 
 const SA_RAW = process.env.FIREBASE_SERVICE_ACCOUNT || '';
 const MODE = process.env.NOTIFY_MODE || 'auto'; // auto | test | dry
+const TEST_DEVICE = (process.env.NOTIFY_TEST_DEVICE || '').trim();
+if (!['auto', 'dry', 'test'].includes(MODE)) { console.log(`알 수 없는 모드: ${MODE}`); process.exit(1); }
+if (MODE === 'test' && !/^dev-[0-9a-f]{6,12}$/.test(TEST_DEVICE)) {
+  console.log('테스트 알림은 지정한 기기에만 보냅니다. 앱의 알림 화면에 나오는 "이 기기 알림 ID"(dev-로 시작)를 test_device에 넣어 주세요.');
+  process.exit(1);
+}
 if (!SA_RAW) {
   console.log('FIREBASE_SERVICE_ACCOUNT 비밀값이 없어 건너뜁니다 (README의 "휴대폰 알림 켜기" 참고).');
   process.exit(0);
@@ -59,7 +69,12 @@ if (!keyOk(SA.private_key)) {
   process.exit(1);
 }
 const PID = SA.project_id;
-const DB = `https://firestore.googleapis.com/v1/projects/${PID}/databases/(default)/documents`;
+// 테스트 전용: Firestore 에뮬레이터 + 가짜 FCM 서버 (에뮬레이터를 쓸 때만, demo- 프로젝트만 허용)
+const EMU = process.env.FIRESTORE_EMULATOR_HOST || '';
+if (EMU && !PID.startsWith('demo-')) { console.log('에뮬레이터 모드는 demo- 프로젝트에서만 씁니다.'); process.exit(1); }
+const DB = EMU ? `http://${EMU}/v1/projects/${PID}/databases/(default)/documents`
+  : `https://firestore.googleapis.com/v1/projects/${PID}/databases/(default)/documents`;
+const FCM = EMU && process.env.NOTIFY_FCM_BASE ? process.env.NOTIFY_FCM_BASE : 'https://fcm.googleapis.com';
 
 /* ---------- 인증 ---------- */
 async function accessToken() {
@@ -76,10 +91,10 @@ async function accessToken() {
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${sig}` }),
   });
   const j = await r.json();
-  if (!j.access_token) throw new Error('인증 실패: ' + JSON.stringify(j));
+  if (!j.access_token) throw new Error('인증 실패: ' + (j.error || r.status));
   return j.access_token;
 }
-const TOKEN = await accessToken();
+const TOKEN = EMU ? 'owner' : await accessToken();
 const H = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
 
 /* ---------- Firestore REST ---------- */
@@ -110,7 +125,7 @@ async function list(col) {
   do {
     const r = await fetch(`${DB}/${col}?pageSize=300${page ? `&pageToken=${page}` : ''}`, { headers: H });
     const j = await r.json();
-    if (j.error) throw new Error(`${col}: ${j.error.message}`);
+    if (!r.ok || j.error) throw new Error(`${col} 읽기 실패: ${r.status} ${j.error?.status || ''}`);
     for (const d of j.documents || []) out.push({ ...obj(d.fields || {}), id: decodeURIComponent(d.name.split('/').pop()) });
     page = j.nextPageToken || '';
   } while (page);
@@ -122,124 +137,79 @@ async function getDoc(path) {
   const j = await r.json();
   return j.fields ? obj(j.fields) : {};
 }
-const putDoc = (path, data) => fetch(`${DB}/${path}`, { method: 'PATCH', headers: H, body: JSON.stringify({ fields: enc(data).mapValue.fields }) });
-const delDoc = (path) => fetch(`${DB}/${path}`, { method: 'DELETE', headers: H });
-
-/* ---------- 날짜 (한국 시간) ---------- */
-const pad = (n) => String(n).padStart(2, '0');
-const kst = new Date(Date.now() + 9 * 3600e3);
-const ymd = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-const parse = (s) => new Date(`${s}T00:00:00Z`);
-const addDays = (s, n) => ymd(new Date(parse(s).getTime() + n * 864e5));
-const TODAY = ymd(kst);
-const HOUR = kst.getUTCHours();
-const DOWS = '일월화수목금토';
-const fmt = (s) => `${parse(s).getUTCMonth() + 1}/${parse(s).getUTCDate()}(${DOWS[parse(s).getUTCDay()]})`;
-const onDay = (e, day) => e.date && (e.endDate && e.endDate > e.date ? e.date <= day && day <= e.endDate : e.date === day);
-const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
+async function putDoc(path, data) {
+  if (MODE === 'dry') return;
+  const r = await fetch(`${DB}/${path}`, { method: 'PATCH', headers: H, body: JSON.stringify({ fields: enc(data).mapValue.fields }) });
+  if (!r.ok) throw new Error(`${path.split('/')[0]} 저장 실패: ${r.status}`);
+}
+async function delDoc(path) {
+  if (MODE !== 'auto') return; // dry·test에서는 지우지 않음
+  const r = await fetch(`${DB}/${path}`, { method: 'DELETE', headers: H });
+  if (!r.ok && r.status !== 404) throw new Error(`삭제 실패: ${r.status}`);
+}
 
 /* ---------- 데이터 ---------- */
-const [events, sundays, config, courses, subs] = await Promise.all(['events', 'sundays', 'config', 'courses', 'pushSubs'].map(list));
-const cfg = (k) => config.find((c) => c.key === k || c.id === k)?.value;
-const REG = '농인선교부 정기';
-const T = {
-  meetTime: '10:00', meetTitle: '봉사자 모임', worshipTime: '11:00', worshipTitle: '주일 말씀',
-  fellowshipTime: '13:00', fellowshipTitle: '오후 교제 (점심식사 후)',
-  rules: { 1: '전체교제', 2: '회별교제', 3: '구역·초청 격월', 4: '팀별교제', 5: '자유교제' }, zoneOdd: false,
-  ...(cfg('sundayTemplate') || {}),
-};
-if (T.worshipTitle === '말씀 예배') T.worshipTitle = '주일 말씀';
-const newFel = (f) => (f === '회별교제 후 팀별교제' ? '회별교제' : f);
-T.rules = Object.fromEntries(Object.entries(T.rules || {}).map(([k, r]) => [k, newFel(r)]));
-const WEEKLY = cfg('weekly') || [{ dow: 3, time: '19:00', title: '수요말씀' }, { dow: 4, time: '19:30', title: '봉사자 교제' }];
-const revivalOn = (day) => events.some((e) => /대전도집회/.test(e.title || '') && onDay(e, day));
-
-function fellowship(day) {
-  const r = (T.rules || {})[Math.ceil(parse(day).getUTCDate() / 7)] || '';
-  if (r !== '구역·초청 격월') return r;
-  const odd = (parse(day).getUTCMonth() + 1) % 2 === 1;
-  return odd === !!T.zoneOdd ? '구역교제' : '초청교제';
-}
-function regularOn(day) {
-  const dow = parse(day).getUTCDay();
-  const rev = revivalOn(day);
-  if (dow === 0) {
-    const doc = sundays.find((s) => s.id === day);
-    const auto = rev && !doc?.planned;
-    if (auto) return [{ time: '11:00', title: '대전도집회 주일 집회 (11:00~12:30)', category: REG }];
-    if (doc?.off) return [{ title: `주일 특별 일정${doc.note ? ` · ${doc.note}` : ''}`, category: REG }];
-    const f = doc?.fellowship != null ? newFel(doc.fellowship) : fellowship(day);
-    return [
-      { time: T.meetTime, title: T.meetTitle, category: REG },
-      { time: T.worshipTime, title: T.worshipTitle, category: REG },
-      { time: T.fellowshipTime, title: `${T.fellowshipTitle}${f ? ` · ${f}` : ''}`, category: REG },
-    ];
-  }
-  if (rev) return [];
-  return WEEKLY.filter((w) => Number(w.dow) === dow).map((w) => ({ time: w.time, title: w.title, category: REG }));
-}
-const courseOn = (day) => courses.flatMap((c) => (c.sessions || [])
-  .filter((s) => s.date === day && (s.status || (s.done ? '완료' : '예정')) !== '취소')
-  .map((s) => ({ time: s.time, title: `${c.title} ${s.no}회기`, category: '수어교육' })));
-const itemsOn = (day) => [
-  ...regularOn(day),
-  ...events.filter((e) => e.category !== '공지' && onDay(e, day)).map((e) => ({ time: e.time, title: e.title, category: e.category || '기타' })),
-  ...courseOn(day),
-].sort(byTime);
+const NOW_MS = EMU && process.env.NOTIFY_NOW ? Date.parse(process.env.NOTIFY_NOW) : Date.now();
+const NOW = { ...kstNow(NOW_MS), ms: NOW_MS };
+const [events, sundays, config, courses, allSubs, allowed] = await Promise.all(['events', 'sundays', 'config', 'courses', 'pushSubs', 'allowed'].map(list));
+const schedule = makeSchedule({ events, sundays, config, courses });
+const { subs, skipped } = eligibleSubs(allSubs, allowed);
+console.log(`한국 시간 ${NOW.today} ${NOW.hour}시 · 모드 ${MODE} · 등록 기기 ${allSubs.length}대 중 발송 대상 ${subs.length}대`
+  + ` (계정 없음 ${skipped.noAccount} · 중지 ${skipped.disabled} · 이메일 없음 ${skipped.noEmail})`);
 
 /* ---------- 보내기 ---------- */
-let sent = 0;
-async function send(sub, title, body, url, tag) {
-  if (MODE === 'dry') { console.log(`[dry] ${sub.email}: ${title} / ${body.replace(/\n/g, ' | ')}`); return; }
-  const r = await fetch(`https://fcm.googleapis.com/v1/projects/${PID}/messages:send`, {
-    method: 'POST', headers: H,
-    body: JSON.stringify({ message: { token: sub.token || sub.id, data: { title, body, url, tag }, webpush: { headers: { Urgency: 'high', TTL: '43200' } } } }),
-  });
-  if (r.ok) { sent++; return; }
-  const j = await r.json().catch(() => ({}));
-  const code = JSON.stringify(j);
-  console.log(`보내기 실패 (${sub.email}): ${r.status} ${code.slice(0, 200)}`);
-  if (r.status === 404 || /UNREGISTERED|registration-token-not-registered/.test(code)) await delDoc(`pushSubs/${encodeURIComponent(sub.id)}`);
+const count = { ok: 0, transient: 0, permanent: 0, removed: 0 };
+async function send(sub, msg) {
+  const dev = deviceId(sub.token || sub.id);
+  if (MODE === 'dry') { console.log(`[dry] ${dev}: ${msg.title} (${msg.body.split('\n').length}줄)`); return 'ok'; }
+  let status = 0; let j = {};
+  try {
+    const r = await fetch(`${FCM}/v1/projects/${PID}/messages:send`, {
+      method: 'POST', headers: H,
+      body: JSON.stringify({ message: { token: sub.token || sub.id, data: { title: msg.title, body: msg.body, url: msg.url, tag: msg.tag || '' }, webpush: { headers: { Urgency: 'high', TTL: '43200' } } } }),
+    });
+    status = r.status;
+    j = r.ok ? {} : await r.json().catch(() => ({}));
+  } catch { status = 0; } // 연결 오류 → 일시 오류
+  const result = classify(status, j);
+  count[result === 'fatal' ? 'transient' : result]++;
+  if (result !== 'ok') console.log(`보내기 실패 ${dev}: ${status} ${j.error?.status || ''} → ${result === 'permanent' ? '무효 토큰(이 기기만 정리)' : result === 'fatal' ? '인증·설정 문제(중단)' : '다음 실행에 재시도'}`);
+  if (result === 'permanent') {
+    try { await delDoc(`pushSubs/${encodeURIComponent(sub.id)}`); if (MODE === 'auto') count.removed++; } catch (e) { console.log(`정리 실패 ${dev}: ${e.message}`); }
+  }
+  return result;
 }
-const line = (i) => `${i.time ? `${i.time} ` : ''}${i.title}`;
-
-console.log(`한국 시간 ${TODAY} ${HOUR}시 · 구독 기기 ${subs.length}대 · 모드 ${MODE}`);
 
 if (MODE === 'test') {
-  for (const s of subs) await send(s, '🔔 농인선교부 알림 테스트', '휴대폰 알림이 잘 연결되었습니다.', '#/notify', 'test');
-  console.log(`테스트 알림 ${sent}건 보냄`);
-  process.exit(0);
+  const targets = subs.filter((s) => deviceId(s.token || s.id).startsWith(TEST_DEVICE));
+  if (targets.length !== 1) { console.log(`지정한 기기(${TEST_DEVICE})를 ${targets.length ? '하나로 특정할 수 없습니다' : '발송 대상에서 찾지 못했습니다'}. 보내지 않습니다.`); process.exit(1); }
+  const r = await send(targets[0], { title: '🔔 농인선교부 알림 테스트', body: '휴대폰 알림이 잘 연결되었습니다.', url: '#/notify', tag: 'test' });
+  console.log(`테스트 알림: ${r}`);
+  process.exit(r === 'ok' ? 0 : 1);
 }
 
 const state = (await getDoc('notifyState/main')) || {};
-const next = { ...state };
+const sentDoc = (await getDoc('notifyState/sent')) || {};
+const pendingNotices = events.filter((e) => e.category === '공지' && Number(e.createdAt || 0) > Number(state.noticeTs || 0)).map((e) => e.id);
+let sent = pruneSent(sentDoc.devices || {}, NOW.today, 3, state.noticeTs ? pendingNotices : []);
+const plan = planRun({ now: NOW, subs, events, schedule, state: { noticeTs: state.noticeTs, eve: state.eve, morn: state.morn }, sent });
+console.log(`이번 실행 보낼 알림 ${plan.jobs.length}건 (${[...new Set(plan.jobs.flatMap((j) => j.keys.map((k) => k.split(':')[0])))].join(', ') || '없음'})`);
 
-// 1) 새 공지
-const lastTs = Number(state.noticeTs || 0);
-const notices = events.filter((e) => e.category === '공지' && Number(e.createdAt || 0) > lastTs).sort((a, b) => a.createdAt - b.createdAt);
-if (!state.noticeTs) {
-  // 처음 실행: 예전 공지를 한꺼번에 보내지 않도록 기준만 잡음
-  next.noticeTs = Math.max(Date.now(), ...notices.map((n) => Number(n.createdAt || 0)));
-} else if (notices.length) {
-  for (const s of subs.filter((x) => (x.cats || []).includes('공지'))) {
-    if (notices.length === 1) await send(s, `📢 새 공지 · ${notices[0].title}`, notices[0].note || '앱에서 확인하세요', '#/notify', `notice-${notices[0].id}`);
-    else await send(s, `📢 새 공지 ${notices.length}건`, notices.map((n) => `· ${n.title}`).join('\n'), '#/notify', 'notice');
+const results = [];
+for (const job of plan.jobs) {
+  const result = await send(job.sub, job.msg);
+  if (result === 'fatal') {
+    console.log('인증·설정 문제로 중단합니다. 공통 상태는 바꾸지 않습니다.');
+    // 이미 보낸 기기는 기록(다음 실행 때 중복 방지)
+    if (results.length) await putDoc('notifyState/sent', { devices: settle({ now: NOW, state, next: plan.next, groups: plan.groups, sent, results }).sent, updatedAt: Date.now() });
+    process.exit(1);
   }
-  next.noticeTs = Math.max(...notices.map((n) => Number(n.createdAt || 0)));
+  results.push({ dev: job.dev, keys: job.keys, result });
+  // 보낼 때마다 기기별 기록 저장 → 실행이 중간에 끊겨도 다시 보내지 않음
+  if (MODE === 'auto') await putDoc('notifyState/sent', { devices: settle({ now: NOW, state, next: plan.next, groups: plan.groups, sent, results }).sent, updatedAt: Date.now() });
 }
-
-// 2) 일정 알림
-async function remind(kind, day, label) {
-  const items = itemsOn(day);
-  for (const s of subs.filter((x) => (x.times || ['eve', 'morn']).includes(kind))) {
-    const cats = new Set(s.cats || []);
-    const mine = items.filter((i) => cats.has(i.category));
-    if (!mine.length) continue;
-    await send(s, `📅 ${label} ${fmt(day)} 일정 ${mine.length}건`, mine.map(line).join('\n'), `#/schedule`, `${kind}-${day}`);
-  }
-}
-if (HOUR >= 20 && state.eve !== TODAY) { await remind('eve', addDays(TODAY, 1), '내일'); next.eve = TODAY; }
-if (HOUR >= 7 && HOUR < 12 && state.morn !== TODAY) { await remind('morn', TODAY, '오늘'); next.morn = TODAY; }
-
-if (MODE !== 'dry' && JSON.stringify(next) !== JSON.stringify(state)) await putDoc('notifyState/main', next);
-console.log(`보낸 알림 ${sent}건`);
+const fin = settle({ now: NOW, state, next: plan.next, groups: plan.groups, sent, results });
+const changed = JSON.stringify(fin.state) !== JSON.stringify({ noticeTs: state.noticeTs, eve: state.eve, morn: state.morn });
+if (changed) await putDoc('notifyState/main', Object.fromEntries(Object.entries(fin.state).filter(([, v]) => v != null)));
+if (MODE === 'auto' && (results.length || JSON.stringify(fin.sent) !== JSON.stringify(sentDoc.devices || {}))) await putDoc('notifyState/sent', { devices: fin.sent, updatedAt: Date.now() });
+console.log(`결과: 성공 ${count.ok} · 재시도 예정 ${count.transient} · 무효 토큰 ${count.permanent}(정리 ${count.removed}) · 상태 ${changed ? (MODE === 'dry' ? '변경 예정(dry라 저장 안 함)' : '갱신') : '그대로'}`);

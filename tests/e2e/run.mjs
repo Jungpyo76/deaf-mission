@@ -7,10 +7,12 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
+const { makeSchedule } = await import('../../tools/notify-core.mjs');
 const { chromium } = require('playwright');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
+let SW_SUFFIX = ''; // 새 버전 배포 흉내
 /** fake=true: store.js를 가짜 저장소로 바꿔서 공유 모드를 흉내. false: 체험 모드(localStorage) */
 function serve(fake) {
   return http.createServer((req, res) => {
@@ -18,6 +20,7 @@ function serve(fake) {
     if (p.endsWith('/')) p += 'index.html';
     if (p === '/js/firebase-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('export const firebaseConfig={apiKey:""};'); }
     if (fake && p === '/js/store.js') p = '/tests/e2e/fake-store.js';
+    if (p === '/sw.js' && SW_SUFFIX) { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8') + SW_SUFFIX); }
     const f = path.join(ROOT, p);
     if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
@@ -572,6 +575,94 @@ await check('수송 담당: 운전자 지정 시 ID 저장', async () => {
   const k = Object.keys(sd.transport)[0];
   assert(sd.transportIds[k][0] === 'v1', JSON.stringify(sd));
   await p.context().close();
+});
+
+// ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
+await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => { window.__E2E = true; localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })); });
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForTimeout(300);
+  const data = {
+    events: [
+      { id: 'rv', title: '대전도집회', date: '2027-03-01', endDate: '2027-03-07', category: '총회·집회' },
+      { id: 'e1', title: '가상 행사', date: '2027-02-13', time: '14:00', category: '행사' },
+      { id: 'n1', title: '가상 공지', date: '2027-02-02', category: '공지' },
+    ],
+    sundays: [{ id: '2027-02-14', date: '2027-02-14', off: true, planned: true, note: '연합' }, { id: '2027-02-28', date: '2027-02-28', planned: true, fellowship: '회별교제 후 팀별교제' }],
+    courses: [{ id: 'c1', title: '가상수어', sessions: [{ no: 1, date: '2027-02-02', time: '19:00' }, { no: 2, date: '2027-02-09', time: '19:00', status: '취소' }, { no: 3, date: '2027-02-16', time: '19:00', status: '완료' }] }],
+    config: [{ id: 'weekly', key: 'weekly', value: [{ dow: 3, time: '19:00', title: '수요말씀' }, { dow: 4, time: '19:30', title: '봉사자 교제' }] }],
+  };
+  await p.evaluate((d) => { const f = window.__fake; for (const [c, rows] of Object.entries(d)) { f.data[c].push(...rows); f.emit(c); } }, data);
+  await p.waitForTimeout(200);
+  const norm = (xs) => xs.map((x) => `${x.time || ''}|${x.category}|${String(x.title).replace(/\s*\([^)]*\)/g, '').replace(/ ✓$/, '').trim()}`).sort();
+  const sc = makeSchedule(data);
+  const diffs = [];
+  for (let i = 0; i < 70; i++) {
+    const day = new Date(Date.UTC(2027, 1, 1 + i)).toISOString().slice(0, 10);
+    const app = norm(await p.evaluate((dd) => window.__dm.allOn(dd), day));
+    const bot = norm(sc.itemsOn(day));
+    if (JSON.stringify(app) !== JSON.stringify(bot)) diffs.push(`${day}\n   앱: ${app.join(' / ')}\n   알림: ${bot.join(' / ')}`);
+  }
+  assert(!diffs.length, `${diffs.length}일 다름\n` + diffs.slice(0, 3).join('\n'));
+  await ctx.close();
+});
+
+// ================= 4단계: PWA (T14) =================
+await check('T14: 앱 껍데기 캐시 — 같은 출처의 성공한 정적 응답만, 오류 응답 없음', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.reload(); await p.waitForTimeout(500);
+  await p.evaluate(() => fetch('js/nope.js').catch(() => {}));
+  await p.waitForTimeout(300);
+  const keys = await p.evaluate(async () => { const out = []; for (const n of await caches.keys()) { const c = await caches.open(n); for (const r of await c.keys()) out.push(new URL(r.url).pathname); } return out; });
+  assert(keys.some((k) => k.endsWith('/index.html')) && keys.some((k) => k.endsWith('/js/app.js')), keys.join());
+  assert(!keys.some((k) => k.includes('nope')), '오류 응답이 캐시됨');
+  assert(keys.every((k) => /\.(html|js|css|webmanifest|png|svg|ico|json)$/.test(k) || k.endsWith('/')), '정적 파일 아닌 것: ' + keys.join());
+  const names = await p.evaluate(() => caches.keys());
+  assert(names.length === 1, '이전 캐시가 남음: ' + names.join());
+  await ctx.close();
+});
+await check('T14: 오프라인 — 앱 껍데기는 열리고 연결 끊김 안내', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/home`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.reload(); await p.waitForTimeout(500);
+  await ctx.setOffline(true);
+  await p.reload(); await p.waitForTimeout(600);
+  assert(await visible(p, 'text=인터넷 연결이 끊겼습니다'), '오프라인 안내 없음');
+  assert(await visible(p, 'text=준비 상태'), '오프라인에서 앱이 안 열림');
+  await ctx.setOffline(false);
+  await p.waitForTimeout(300);
+  assert(!(await visible(p, 'text=인터넷 연결이 끊겼습니다')), '다시 연결됐는데 안내가 남음');
+  await ctx.close();
+});
+await check('T14: 새 버전 — 바로 바꾸지 않고 안내, 입력 중이면 확인 후 교체', async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => localStorage.setItem('e2e_user', JSON.stringify({ email: 'admin@example.test', roles: ['admin'] })));
+  const p = await ctx.newPage();
+  await p.goto(`http://127.0.0.1:${fakePort}/index.html#/attendance`);
+  await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 5000 });
+  await p.click('[data-act="attToggle"][data-id="m1"]'); // 저장 안 된 변경
+  SW_SUFFIX = `\n// 새 버전 ${Date.now()}\n`;
+  await p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); });
+  await p.waitForSelector('#updateBtn', { timeout: 5000 });
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '안내만으로 화면이 바뀜');
+  await p.click('#updateBtn');
+  assert(await visible(p, '.ask-box >> text=저장하지 않은 출석'), '입력 보호 확인 없음');
+  await p.click('.ask-box [data-no]');
+  await p.waitForTimeout(300);
+  assert(await p.locator('[data-act="attToggle"][data-id="m1"].on').count() === 1, '취소했는데 바뀜');
+  await p.click('#updateBtn');
+  await Promise.all([p.waitForEvent('load', { timeout: 5000 }), p.click('.ask-box [data-yes]')]);
+  SW_SUFFIX = '';
+  await ctx.close();
 });
 
 await browser.close();

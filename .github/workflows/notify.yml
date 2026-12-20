@@ -7,10 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'auto: 평소대로 / test: 모든 기기에 테스트 알림 / dry: 보내지 않고 내용만 보기'
-        default: test
+        description: 'dry: 보내지도 쓰지도 않고 계획만 보기 / test: 지정한 기기 하나에만 테스트 알림 / auto: 평소대로'
+        default: dry
         type: choice
-        options: [auto, test, dry]
+        options: [dry, test, auto]
+      test_device:
+        description: 'test 모드에서 받을 기기 (앱 알림 화면의 "이 기기 알림 ID", dev-로 시작)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -32,3 +36,4 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           NOTIFY_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          NOTIFY_TEST_DEVICE: ${{ github.event.inputs.test_device || '' }}

@@ -500,3 +500,11 @@ label.radio { justify-content: flex-start; text-align: left; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media print { .home-top, .go-row { display: none !important; } }
 @media (min-width: 900px) { .home-top { flex-direction: row; align-items: center; justify-content: space-between; } .home-top .seg { flex: 0 1 520px; } }
+/* 연결 끊김·새 버전 안내 (하단 탭 위) */
+.statusbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 60;
+  width: min(560px, calc(100% - 24px)); background: #263238; color: #fff; border-radius: 12px; padding: 10px 14px; font-size: .95rem;
+  box-shadow: 0 4px 14px rgba(0,0,0,.2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.statusbar + .statusbar { bottom: calc(136px + env(safe-area-inset-bottom)); }
+.statusbar button { min-height: 40px; }
+@media (min-width: 900px) { .statusbar { bottom: 20px; } }
+@media print { .statusbar { display: none !important; } }

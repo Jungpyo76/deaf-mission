@@ -32,11 +32,13 @@ const RAW = {};
 /** 휴지통(논리 삭제) — 성도·출석 */
 const TRASH = { members: [], attendance: [] };
 /** 저장 + 변경 이력(종류·문서 ID·바뀐 항목 이름만, 내용은 남기지 않음) */
+/** 이력을 남기지 않는 컬렉션: 알림 등록(문서 ID가 기기 토큰) */
+const NO_AUDIT = new Set(['pushSubs']);
 const db = {
-  async add(c, obj) { const id = await store.add(c, obj); store.audit(`${c}.create`, c, id, Object.keys(obj)); return id; },
-  async set(c, id, obj) { await store.set(c, id, obj); store.audit(`${c}.set`, c, id, Object.keys(obj)); },
-  async update(c, id, patch, type) { await store.update(c, id, patch); store.audit(type || `${c}.update`, c, id, Object.keys(patch)); },
-  async remove(c, id) { await store.remove(c, id); store.audit(`${c}.delete`, c, id); },
+  async add(c, obj) { const id = await store.add(c, obj); if (!NO_AUDIT.has(c)) store.audit(`${c}.create`, c, id, Object.keys(obj)); return id; },
+  async set(c, id, obj) { await store.set(c, id, obj); if (!NO_AUDIT.has(c)) store.audit(`${c}.set`, c, id, Object.keys(obj)); },
+  async update(c, id, patch, type) { await store.update(c, id, patch); if (!NO_AUDIT.has(c)) store.audit(type || `${c}.update`, c, id, Object.keys(patch)); },
+  async remove(c, id) { await store.remove(c, id); if (!NO_AUDIT.has(c)) store.audit(`${c}.delete`, c, id); },
 };
 const ui = {
   memberSearch: '',
@@ -298,7 +300,7 @@ function afterRender(page) {
   applyPerms();
   if (page === 'schedule') fitCats();
   if (page === 'members') applyMemberFilter();
-  if (page === 'notify') markNotifySeen(); else updateBell();
+  if (page === 'notify') { markNotifySeen(); loadDevId(); } else updateBell();
 }
 
 const localBanner = () => `
@@ -2102,6 +2104,15 @@ function markNotifySeen() {
   updateBell();
 }
 
+/** 알림 스크립트와 같은 방식의 익명 기기 ID (토큰 원문은 보이지 않음) */
+async function loadDevId() {
+  const t = pushTokenSaved();
+  if (!t || !crypto?.subtle || ui.devId) return;
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  ui.devId = 'dev-' + [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+  const el = document.getElementById('devId');
+  if (el) el.textContent = ui.devId;
+}
 function pushState() {
   const ua = navigator.userAgent;
   if (store.mode !== 'firebase') return { msg: '체험 모드에서는 휴대폰 알림을 쓸 수 없습니다. 앱 안 알림(🔔)만 동작합니다.' };
@@ -2151,7 +2162,8 @@ function viewNotify() {
     <section class="card">
       <h2>📱 이 기기에서 휴대폰 알림</h2>
       ${ps.on ? `<p>✅ 이 기기에서 알림을 받고 있습니다.</p>
-        <div class="row small-btns"><button class="ghost small" data-act="testPush">테스트 알림 보기</button><button class="ghost small" data-act="disablePush">이 기기 알림 끄기</button></div>`
+        <div class="row small-btns"><button class="ghost small" data-act="testPush">테스트 알림 보기</button><button class="ghost small" data-act="disablePush">이 기기 알림 끄기</button></div>
+        <p class="muted small">이 기기 알림 ID: <code id="devId">${esc(ui.devId || '…')}</code> <span class="muted">(관리자가 이 기기에만 시험 알림을 보낼 때 사용)</span></p>`
         : ps.can ? `<p class="small">앱을 닫아 두어도 휴대폰에 알림이 옵니다.</p><button class="primary" data-act="enablePush">🔔 이 기기에서 알림 받기</button>`
         : `<p class="small">${esc(ps.msg)}</p>`}
     </section>`;
@@ -2574,6 +2586,7 @@ const ACTIONS = {
       console.error(e);
       toast('알림 연결 실패: ' + e.message);
     }
+    ui.devId = '';
     render();
   },
   disablePush: async () => {
@@ -2581,6 +2594,7 @@ const ACTIONS = {
     if (token) await db.remove('pushSubs', token).catch(() => {});
     await store.dropPushToken();
     try { localStorage.removeItem('dm_push_token'); } catch { /* 무시 */ }
+    ui.devId = '';
     toast('이 기기 알림을 껐습니다');
     render();
   },
@@ -2927,8 +2941,52 @@ document.addEventListener('change', async (e) => {
   }
 });
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+/* ---- 연결 상태·새 버전 안내 ---- */
+function statusBar(id, html) {
+  let el = document.getElementById(id);
+  if (!html) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = id; el.className = 'statusbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = html;
 }
+function showOffline() {
+  statusBar('offlineBar', navigator.onLine ? '' : '📡 인터넷 연결이 끊겼습니다. 화면의 자료는 마지막으로 받은 내용이며, 저장은 연결된 뒤에 다시 해 주세요.');
+}
+window.addEventListener('offline', showOffline);
+window.addEventListener('online', () => { showOffline(); toast('인터넷에 다시 연결되었습니다'); });
+showOffline();
+
+async function applyUpdate(reg) {
+  if ((ui.att?.dirty || ui.att?.saving) && !await ask('저장하지 않은 출석 변경이 있습니다. 새 버전으로 바꾸면 사라집니다. 계속할까요?', '새 버전으로')) return;
+  if (!$modal.hidden && !await ask('입력 중인 창이 열려 있습니다. 새 버전으로 바꾸면 입력한 내용이 사라집니다. 계속할까요?', '새 버전으로')) return;
+  window.__dmUpdating = true;
+  reg.waiting?.postMessage('SKIP_WAITING');
+}
+function watchUpdate(reg) {
+  const offer = () => statusBar('updateBar', '✨ 새 버전이 있습니다. <button class="primary small" id="updateBtn">지금 바꾸기</button> <button class="ghost small" id="updateLater">나중에</button>');
+  if (reg.waiting && navigator.serviceWorker.controller) offer();
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(); });
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.id === 'updateBtn') applyUpdate(reg);
+    if (e.target.id === 'updateLater') statusBar('updateBar', '');
+  });
+  // 앱을 다시 볼 때 새 버전 확인
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // 사용자가 '지금 바꾸기'를 눌렀을 때만 새로고침 (첫 설치 때는 그대로)
+    if (reloading || !window.__dmUpdating) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(watchUpdate).catch(() => {});
+}
+
+// 테스트 전용: 앱과 알림 스크립트(tools/notify-core.mjs)의 일정 계산이 같은지 비교할 때만 노출
+if (window.__E2E) window.__dm = { allOn };
 
 boot();

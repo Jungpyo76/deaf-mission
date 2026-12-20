@@ -181,6 +181,9 @@ test('출석 휴지통: 삭제 표시는 관리자·운영만, 출석 담당은 
 test('변경 이력: 정해진 항목 외(내용 복사 등) 거부', async () => {
   await assertFails(setDoc(doc(as('att@test.dev'), 'audit', 'a9'), { by: 'att@test.dev', at: serverTimestamp(), type: 'x', col: 'members', docId: 'm1', fields: [], name: '이름' }));
 });
+test('변경 이력: 알림 등록(기기 토큰) 기록 거부', async () => {
+  await assertFails(setDoc(doc(as('att@test.dev'), 'audit', 'a10'), { by: 'att@test.dev', at: serverTimestamp(), type: 'pushSubs.set', col: 'pushSubs', docId: 'tok' }));
+});
 test('T03·T04: 두 기기가 같은 세션에 동시에 처음 저장 → 문서 1개, 양쪽 체크 모두 반영', async () => {
   const save = (email, present) => { const fdb = as(email); return runTransaction(fdb, async (tx) => {
     const ref = doc(fdb, 'attendance', '2027-02-07_sun');

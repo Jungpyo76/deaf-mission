@@ -109,7 +109,8 @@ service cloud.firestore {
     match /audit/{id} {
       allow read: if isAdmin();
       allow create: if active() && request.resource.data.by == email() && request.resource.data.at == request.time
-        && request.resource.data.keys().hasOnly(['type', 'col', 'docId', 'fields', 'by', 'at']);
+        && request.resource.data.keys().hasOnly(['type', 'col', 'docId', 'fields', 'by', 'at'])
+        && request.resource.data.get('col', '') != 'pushSubs'; // 기기 토큰이 이력에 남지 않게
     }
 
     // notifyState 등 그 밖의 경로: 규칙 없음 = 거부 (알림 서버는 서비스 계정으로 규칙과 무관하게 동작)
