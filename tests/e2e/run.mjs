@@ -708,6 +708,22 @@ await check('맡는 봉사 분야: 봉사자 프로필에서 지정 → 역할 �
   await p.context().close();
 });
 
+await check('성도 출석: 출석/전체 = 올해 지난 주일 수 기준, 예전 예배 이름도 셈', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/member/m1');
+  const want = await p.evaluate(() => {
+    const t = new Date(); const y = t.getFullYear(); let n = 0; let last = '';
+    const d = new Date(y, 0, 1); const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    while (d <= t) { if (d.getDay() === 0) { n++; last = iso(d); } d.setDate(d.getDate() + 1); }
+    // 예전 이름으로 저장된 기록만 둠: 이번 해 마지막 주일 '말씀 예배' 1건
+    const f = window.__fake; f.data.attendance = [{ id: 'old1', date: last, service: '말씀 예배', present: ['m1'] }]; f.emit('attendance');
+    return { n, y };
+  });
+  await p.waitForTimeout(200);
+  const txt = await p.locator('.stats3').innerText();
+  assert(txt.includes(`1/${want.n}`) && txt.includes('출석/전체') && txt.includes(`${want.y}년 주일 출석률`), txt.replace(/\n/g, ' '));
+  await p.context().close();
+});
+
 // ---- 5단계: 화면·접근성 ----
 await check('T15: PC 로그인 화면이 실제 가운데 (사이드바 여백 없음)', async () => {
   const p = await open({ email: 'x@example.test', state: 'needLogin' }, '', { viewport: { width: 1440, height: 900 } });

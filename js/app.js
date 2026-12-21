@@ -768,11 +768,17 @@ function memberForm(m) {
   sync();
 }
 
-function attendanceRate(memberId, weeks = 12, service = '주일 말씀') {
-  const from = addDays(today(), -weeks * 7);
-  const recs = S.attendance.filter((a) => a.service === service && a.date >= from && a.date <= today());
-  const n = recs.filter((a) => (a.present || []).includes(memberId)).length;
-  return { n, total: recs.length };
+/** 올해 주일 출석: 분모 = 올해 1월 1일부터 오늘까지 지난 주일 수(달력 기준), 분자 = 그중 주일 말씀에 출석 체크된 날 수.
+ *  예배 이름이 예전 이름('주일예배', '말씀 예배')이어도 같은 주일 예배로 셈 */
+function attendanceRate(memberId) {
+  const t = today();
+  const y = t.slice(0, 4);
+  let total = 0;
+  for (let d = lastSunday(); d >= `${y}-01-01`; d = addDays(d, -7)) total++;
+  const days = new Set(S.attendance
+    .filter((a) => a.date >= `${y}-01-01` && a.date <= t && serviceKey(a.service) === 'sun' && (a.present || []).includes(memberId))
+    .map((a) => a.date));
+  return { n: Math.min(days.size, total), total, year: y };
 }
 
 function viewMember(id) {
@@ -809,8 +815,8 @@ function viewMember(id) {
     <section class="card" data-perm="attendance.read">
       <h2>출석</h2>
       <div class="stats3">
-        <div><b>${r.total ? Math.round((r.n / r.total) * 100) : 0}%</b><span>최근 12주 주일</span></div>
-        <div><b>${r.n}/${r.total}</b><span>출석/예배</span></div>
+        <div><b>${r.total ? Math.round((r.n / r.total) * 100) : 0}%</b><span>${r.year}년 주일 출석률</span></div>
+        <div><b>${r.n}/${r.total}</b><span>출석/전체</span></div>
         <div><b>${lastAtt ? fmt(lastAtt.date) : '-'}</b><span>마지막 출석</span></div>
       </div>
       ${roleCount ? `<p class="muted small">역할 섬김 ${roleCount}회</p>` : ''}
