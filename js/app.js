@@ -742,6 +742,7 @@ const MEMBER_FIELDS = () => [
   { name: 'dropoff', label: '🌇 수송 내리는 곳 (오후)', type: 'select', options: ['', ...(transportCfg().dropoff || []).map((p) => p.name)] },
   { name: 'address', label: '주소' },
   { name: 'registered', label: '등록일', type: 'date' },
+  { name: 'salvation', label: '구원', placeholder: '예: 2015년 여름 수양회 / 2015-08-01' },
   { name: 'note', label: '메모', type: 'textarea' },
 ];
 
@@ -768,11 +769,17 @@ function memberForm(m) {
   sync();
 }
 
-function attendanceRate(memberId, weeks = 12, service = '주일 말씀') {
-  const from = addDays(today(), -weeks * 7);
-  const recs = S.attendance.filter((a) => a.service === service && a.date >= from && a.date <= today());
-  const n = recs.filter((a) => (a.present || []).includes(memberId)).length;
-  return { n, total: recs.length };
+/** 올해 주일 출석: 분모 = 올해 1월 1일부터 오늘까지 지난 주일 수(달력 기준), 분자 = 그중 주일 말씀에 출석 체크된 날 수.
+ *  예배 이름이 예전 이름('주일예배', '말씀 예배')이어도 같은 주일 예배로 셈 */
+function attendanceRate(memberId) {
+  const t = today();
+  const y = t.slice(0, 4);
+  let total = 0;
+  for (let d = lastSunday(); d >= `${y}-01-01`; d = addDays(d, -7)) total++;
+  const days = new Set(S.attendance
+    .filter((a) => a.date >= `${y}-01-01` && a.date <= t && serviceKey(a.service) === 'sun' && (a.present || []).includes(memberId))
+    .map((a) => a.date));
+  return { n: Math.min(days.size, total), total, year: y };
 }
 
 function viewMember(id) {
@@ -802,15 +809,15 @@ function viewMember(id) {
       </div>` : ''}
       ${(m.comm || []).length ? `<div class="chips">${m.comm.map((c) => chip(c)).join('')}</div>` : ''}
       ${!isDeaf(m) && servesOf(m).length ? `<div class="kv"><span>맡는 봉사 분야</span><b>${servesOf(m).map((x) => chip(x, 'role')).join(' ')}</b></div>` : ''}
-      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
+      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}${row('구원', m.salvation)}
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
 
     <section class="card" data-perm="attendance.read">
       <h2>출석</h2>
       <div class="stats3">
-        <div><b>${r.total ? Math.round((r.n / r.total) * 100) : 0}%</b><span>최근 12주 주일</span></div>
-        <div><b>${r.n}/${r.total}</b><span>출석/예배</span></div>
+        <div><b>${r.total ? Math.round((r.n / r.total) * 100) : 0}%</b><span>${r.year}년 주일 출석률</span></div>
+        <div><b>${r.n}/${r.total}</b><span>출석/전체</span></div>
         <div><b>${lastAtt ? fmt(lastAtt.date) : '-'}</b><span>마지막 출석</span></div>
       </div>
       ${roleCount ? `<p class="muted small">역할 섬김 ${roleCount}회</p>` : ''}
