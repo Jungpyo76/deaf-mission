@@ -724,6 +724,17 @@ await check('성도 출석: 출석/전체 = 올해 지난 주일 수 기준, 예
   await p.context().close();
 });
 
+await check('성도 정보: 구원 항목 입력 → 상세에 표시', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/member/m1');
+  await p.click('[data-act="editMember"]');
+  await p.fill('.sheet input[name="salvation"]', '가상 수양회');
+  await p.click('.sheet button[type="submit"]');
+  await p.waitForTimeout(300);
+  assert(await visible(p, '.profile .kv:has-text("구원") >> text=가상 수양회'), '상세에 구원 안 보임');
+  assert(await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'm1').salvation) === '가상 수양회', '저장 안 됨');
+  await p.context().close();
+});
+
 // ---- 5단계: 화면·접근성 ----
 await check('T15: PC 로그인 화면이 실제 가운데 (사이드바 여백 없음)', async () => {
   const p = await open({ email: 'x@example.test', state: 'needLogin' }, '', { viewport: { width: 1440, height: 900 } });
