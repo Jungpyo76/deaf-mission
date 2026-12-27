@@ -1460,6 +1460,7 @@ function monthView() {
     </div>
     <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 일정</h1>
     ${printMonth(y, m)}
+    ${printSundays(y, m)}
     <div class="cal">
       ${'일월화수목금토'.split('').map((w, i) => `<div class="wd ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</div>`).join('')}
       ${cells.join('')}
@@ -1474,7 +1475,7 @@ function monthView() {
         <button class="ghost small" data-act="addMinute" data-date="${sel}">📝 회의록 쓰기</button>
       </div>
     </section>
-    <section class="card">
+    <section class="card no-print">
       <h2>${m}월 일정 ${inMonth.length}</h2>
       ${inMonth.length ? `<ul class="list">${inMonth.map(eventLi).join('')}</ul>` : empty('이 달 일정이 없습니다')}
     </section>`;
@@ -1495,6 +1496,24 @@ function printMonth(y, m) {
   const rows = [];
   for (let i = 0; i < cells.length; i += 7) rows.push(`<tr>${cells.slice(i, i + 7).join('')}</tr>`);
   return `<table class="pcal print-only"><thead><tr>${'일월화수목금토'.split('').map((w, i) => `<th class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+
+/** 인쇄용 이달 역할표 (달력 아래 남는 자리에, 역할표 화면과 같은 주일 × 역할) */
+function printSundays(y, m) {
+  const key = `${y}-${pad(m)}`;
+  const monthRoles = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
+  const dates = [...new Set([...sundaysOfMonth(y, m), ...monthRoles.map((r) => r.date)])].sort();
+  if (!dates.length) return '';
+  const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
+  const rows = dates.map((date) => {
+    const p = parse(date).getDay() === 0 ? sundayPlan(date) : null;
+    const off = p?.off && !monthRoles.some((r) => r.date === date);
+    const head = `<th class="pdate">${fmt(date)}</th>`;
+    if (off) return `<tr>${head}<td colspan="${types.length}">📌 ${esc(p.revival ? '대전도집회 주일' : `특별 일정${p.note ? ` · ${p.note}` : ''}`)}</td></tr>`;
+    return `<tr>${head}${types.map((t) => { const who = monthRoles.filter((r) => r.date === date && r.role === t).flatMap((r) => shown(r.person, r.personIds)).join(', '); return `<td>${who ? esc(who) : ''}</td>`; }).join('')}</tr>`;
+  }).join('');
+  return `<div class="psun print-only"><h2>${m}월 역할표</h2>
+    <table><thead><tr><th class="pdate">날짜</th>${types.map((t) => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function yearView() {

@@ -724,6 +724,8 @@ await check('일정 분류: 예전 총회·집회 → 총회 / 집회(대구교�
   const pr = await p.evaluate(() => ({ cal: getComputedStyle(document.querySelector('.cal')).display, pcal: getComputedStyle(document.querySelector('.pcal')).display, text: document.querySelector('.pcal').innerText }));
   assert(pr.cal === 'none' && pr.pcal === 'table', JSON.stringify(pr).slice(0, 200));
   assert(['대전도집회 (가상)', '가상 수양회', '가상 일정 셋'].every((t) => pr.text.includes(t)), '인쇄 달력에 일정이 잘림');
+  const ps = await p.evaluate(() => { const el = document.querySelector('.psun'); return el && { d: getComputedStyle(el).display, rows: el.querySelectorAll('tbody tr').length, list: [...document.querySelectorAll('main section.card')].filter((c) => getComputedStyle(c).display !== 'none').length }; });
+  assert(ps && ps.d === 'block' && ps.rows >= 4 && ps.list === 0, `역할표 인쇄: ${JSON.stringify(ps)}`);
   await p.emulateMedia({ media: 'screen' });
   assert(await p.locator('.pcal').isHidden(), '화면에 인쇄용 달력이 보임');
   await p.context().close();
