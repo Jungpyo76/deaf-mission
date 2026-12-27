@@ -848,6 +848,26 @@ await check('장기결석 자동: 주일 4주 연속 결석이면 표시(저장 
   await p.context().close();
 });
 
+await check('장기결석: 출석 기록이 아예 없으면(등록일이 최근이어도) 장기결석, 홈 명단·바로가기, 기록이 적으면 안내', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home');
+  const dates = await p.evaluate(() => { const out = []; const d = new Date(); d.setDate(d.getDate() - d.getDay() - 7); for (let i = 0; i < 5; i++) { out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); d.setDate(d.getDate() - 7); } return out; });
+  // 기록 2번뿐 → 안내
+  await seed(p, (ds) => { const f = window.__fake; f.data.attendance = ds.slice(0, 2).map((d) => ({ id: `${d}_sun`, date: d, service: '주일 말씀', present: ['m1'] }));
+    const m2 = f.data.members.find((m) => m.id === 'm2'); m2.status = '출석'; m2.registered = ds[0]; f.emit('members'); f.emit('attendance'); }, dates);
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=주일 출석 기록이 아직 2번뿐'), '기록 부족 안내 없음');
+  // 기록 5번 → m2(기록 없음, 최근 등록일) 장기결석
+  await seed(p, (ds) => { const f = window.__fake; f.data.attendance = ds.map((d) => ({ id: `${d}_sun`, date: d, service: '주일 말씀', present: ['m1'] })); f.emit('attendance'); }, dates);
+  await p.waitForTimeout(200);
+  const card = p.locator('section.card', { hasText: '🚨 장기결석' });
+  assert(await card.locator('text=출석 기록 없음').count() >= 1, '기록 없는 성도가 명단에 없음');
+  assert(await card.locator('a[href="#/member/m1"]').count() === 0, '출석자가 명단에 있음');
+  await card.locator('[data-act="showLongAbsent"]').click();
+  await p.waitForTimeout(200);
+  assert(p.url().endsWith('#/members') && await p.locator('[data-act="memberStatus"][data-v="장기결석"].on').count() === 1, '성도 목록 장기결석 필터로 가지 않음');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();
