@@ -1,6 +1,7 @@
 // 알림 발송 규칙 — 입출력 없는 순수 함수 (tools/notify.mjs와 Node 테스트가 함께 씀)
 // 앱(js/app.js)의 정기일정·대전도집회 예외·교제 순환·수어교육 취소 규칙과 같아야 한다 → tests/unit/notify.test.js
 import crypto from 'node:crypto';
+import { normCat, normCats } from '../js/categories.js';
 
 export const REG = '농인선교부 정기';
 const pad = (n) => String(n).padStart(2, '0');
@@ -62,7 +63,7 @@ export function makeSchedule({ events = [], sundays = [], config = [], courses =
   return {
     itemsOn: (day) => [
       ...regularOn(day),
-      ...events.filter((e) => e.category !== '공지' && onDay(e, day)).map((e) => ({ time: e.time, title: e.title, category: e.category || '기타' })),
+      ...events.filter((e) => e.category !== '공지' && onDay(e, day)).map((e) => ({ time: e.time, title: e.title, category: normCat(e.category, e.title) || '기타' })),
       ...courseOn(day),
     ].sort(byTime),
     revivalOn,
@@ -149,7 +150,7 @@ export function planRun({ now, subs, events, schedule, state = {}, sent = {} }) 
     const items = schedule.itemsOn(day);
     const key = `${kind}:${day}`;
     for (const s of subs.filter((x) => (x.times || ['eve', 'morn']).includes(kind))) {
-      const cats = new Set(s.cats || []);
+      const cats = new Set(normCats(s.cats));
       const mine = items.filter((i) => cats.has(i.category));
       if (!mine.length) continue;
       push(key, s, { title: `📅 ${label} ${fmt(day)} 일정 ${mine.length}건`, body: mine.map((i) => `${i.time ? `${i.time} ` : ''}${i.title}`).join('\n'), url: '#/schedule', tag: key });

@@ -26,6 +26,7 @@ const base = `http://127.0.0.1:${srv.address().port}/index.html`;
 const PRINT_W = 703;
 const JOBS = [
   ['roles', null], ['zones', null], ['sunday', null], ['transport', null],
+  ['schedule-month', async (p) => { await p.goto(base + '#/schedule'); await p.waitForTimeout(300); await p.click('[data-act="schedView"][data-v="month"]').catch(() => {}); }],
   ['schedule-year', async (p) => { await p.goto(base + '#/schedule'); await p.waitForTimeout(300); await p.click('[data-act="schedView"][data-v="year"]'); }],
   ['minute', async (p) => { await p.goto(base + '#/minutes'); await p.waitForTimeout(300); const h = await p.getAttribute('a[href^="#/minute/"]', 'href'); await p.goto(base + h); }],
 ];
