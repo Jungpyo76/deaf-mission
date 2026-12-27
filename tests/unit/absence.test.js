@@ -19,7 +19,9 @@ test('연속 결석: 기록한 주일만, 같은 날 합침, 등록 전 제외, 
   assert.deepEqual(absenceStreak({ id: 'a' }, ss), { n: 4, last: '2027-01-03' });
   assert.deepEqual(absenceStreak({ id: 'b' }, ss), { n: 1, last: '2027-01-24' });
   assert.deepEqual(absenceStreak({ id: 'c' }, ss), { n: 2, last: '2027-01-17' });
-  assert.deepEqual(absenceStreak({ id: 'n', registered: '2027-01-20' }, ss), { n: 2, last: '' });
+  assert.deepEqual(absenceStreak({ id: 'n', status: '새가족', registered: '2027-01-20' }, ss), { n: 2, last: '' });
+  // 새가족이 아니면 등록일(앱에 입력한 날일 수 있음)과 상관없이 셈: 기록이 아예 없으면 기록된 주일 전체
+  assert.deepEqual(absenceStreak({ id: 'n', status: '출석', registered: '2027-01-20' }, ss), { n: 5, last: '' });
   assert.deepEqual(absenceStreak({ id: 'z' }, sundaySessions(att, '2027-01-10')), { n: 2, last: '' });
 });
 

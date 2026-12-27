@@ -114,7 +114,7 @@ function absenceInfo(m) {
   if (!absCache || absCache.att !== S.attendance || absCache.cfg !== S.config || absCache.day !== today()) {
     absCache = { att: S.attendance, cfg: S.config, day: today(), ss: sundaySessions(S.attendance, today()), map: new Map() };
   }
-  const key = `${m.id}|${m.registered || ''}|${m.status || ''}`;
+  const key = `${m.id}|${m.status === '새가족' ? m.registered || '' : ''}|${m.status || ''}`;
   if (!absCache.map.has(key)) {
     const streak = absenceStreak(m, absCache.ss);
     absCache.map.set(key, { ...streak, ...effectiveStatus(m, streak, absenceWeeks()) });
@@ -128,6 +128,25 @@ const statusChip = (m, hideNormal = false) => {
   if (hideNormal && a.status === '출석') return '';
   return a.auto ? `<span class="chip st-장기결석" title="최근 주일 ${a.n}주 연속 결석 (자동)">장기결석 · 자동</span>` : chip(a.status, 'st-' + a.status);
 };
+/** 홈: 장기결석 성도 명단 (자동 + 직접 정한 장기결석) */
+function longAbsenceCard() {
+  if (!can(user, 'attendance.read')) return '';
+  const w = absenceWeeks();
+  const sessions = absenceInfo({ id: '' }) && absCache.ss.length;
+  const list = S.members.filter((m) => m.status !== '이사·전출' && statusOf(m) === '장기결석')
+    .map((m) => ({ m, a: absenceInfo(m) })).sort((x, y) => y.a.n - x.a.n || byName(x.m, y.m));
+  const note = w && sessions < w ? `<p class="small muted">주일 출석 기록이 아직 ${sessions}번뿐이라, ${w}번 이상 쌓이면 자동으로 찾습니다.</p>` : '';
+  if (!list.length && !note) return '';
+  return `<section class="card">
+    <div class="card-head"><h2>🚨 장기결석 ${list.length}명</h2><a href="#/members" class="more" data-act="showLongAbsent">성도 목록</a></div>
+    ${list.length ? `<ul class="list compact">${list.slice(0, 15).map(({ m, a }) => `<li class="row tap"><a href="#/member/${m.id}" class="grow">
+      <b>${esc(m.name)}</b> ${isDeaf(m) ? '' : chip('봉사자', 'vol')}
+      <span class="small muted">${a.auto ? `${a.n}주 연속 결석${a.last ? ` · 마지막 출석 ${fmt(a.last)}` : ' · 출석 기록 없음'}` : '직접 지정'}</span></a></li>`).join('')}</ul>
+      ${list.length > 15 ? `<p class="small muted">외 ${list.length - 15}명</p>` : ''}` : ''}
+    ${note}
+    ${w ? '' : '<p class="small muted">자동 찾기가 꺼져 있습니다 (설정 → 장기결석 기준).</p>'}
+  </section>`;
+}
 const activeMembers = () =>
   S.members.filter((m) => !['이사·전출'].includes(m.status)).sort(byName);
 
@@ -634,6 +653,8 @@ function viewHome() {
       <div class="card-head"><h2>📌 회의 할 일 ${todos.length}</h2><a href="#/minutes" class="more">회의록</a></div>
       <ul class="list">${todos.slice(0, 4).map((x) => todoLi(x, true)).join('')}</ul>
     </section>` : ''}
+
+    ${longAbsenceCard()}
 
     <section class="card" data-perm="attendance.read">
       <div class="card-head"><h2>✅ 최근 출석</h2><a href="#/stats" class="more">통계</a></div>
@@ -3309,6 +3330,7 @@ const ACTIONS = {
   editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,
+  showLongAbsent: () => { ui.memberStatus = '장기결석'; location.hash = '#/members'; },
   absenceWeeks: async (el) => { await db.set('config', 'absence', { key: 'absence', value: { weeks: Number(el.dataset.v) } }); toast(Number(el.dataset.v) ? `장기결석 기준: ${el.dataset.v}주 연속 결석` : '장기결석 자동 표시를 껐습니다'); },
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
   editRotation: (el) => rotationForm(Number(el.dataset.y)),

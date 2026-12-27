@@ -1,6 +1,6 @@
 // 장기결석 자동 판단 (순수 함수 — 브라우저와 Node 테스트에서 함께 씀)
 // - 주일 말씀 출석 기록(serviceKey 'sun')이 있는 주일만 셈 (출석을 안 부른 주는 세지 않음)
-// - 가장 최근 기록부터 거슬러 올라가 연속으로 빠진 주일 수
+// - 가장 최근 기록부터 거슬러 올라가 연속으로 빠진 주일 수 (출석 기록이 아예 없으면 기록된 주일 수 전체)
 // - 저장된 상태가 '출석'·'새가족'인데 기준 주 이상 연속 결석이면 '장기결석'으로 보여 줌(저장 값은 바꾸지 않음)
 import { serviceKey } from './attendance.js';
 
@@ -23,7 +23,8 @@ export function sundaySessions(attendance, until) {
 export function absenceStreak(member, sessions) {
   let n = 0;
   for (const s of sessions) {
-    if (member.registered && s.date < member.registered) break; // 등록 전 주일은 세지 않음
+    // 새가족만 등록일 전 주일을 세지 않음. (다른 성도의 등록일은 앱에 입력한 날로 채워진 경우가 많아 쓰지 않음)
+    if (member.status === '새가족' && member.registered && s.date < member.registered) break;
     if (s.present.has(member.id)) return { n, last: s.date };
     n++;
   }
