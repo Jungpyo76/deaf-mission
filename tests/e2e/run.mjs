@@ -677,6 +677,31 @@ await check('월별 암송: 담당·구절 저장 → 역할표·주일 순서�
   await p.context().close();
 });
 
+await check('월별 암송: 연도 이동(◀▶), 잘못 넣은 해 값을 다른 해로 옮기기, 위쪽 탭 한 줄(360·큰 글씨)', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home', { viewport: { width: 360, height: 780 } });
+  const D = await p.evaluate(() => { const d = new Date(); const s = new Date(d.getFullYear(), d.getMonth(), d.getDate() + ((7 - d.getDay()) % 7)); return s.getFullYear() + (s.getMonth() === 11 ? 1 : 0); });
+  const A = D - 1;
+  await seed(p, (a) => { const f = window.__fake; f.data.config.push({ id: 'reciteRotation', key: 'reciteRotation', value: { [`${a}-01`]: { person: '가상봉사자', ids: ['v1'], verse: '시편 1:1' } } }); f.emit('config'); }, A);
+  await p.evaluate(() => { localStorage.setItem('dm.largeText', '1'); document.documentElement.classList.add('large'); });
+  await p.goto(p.url().replace(/#.*/, '#/praise'));
+  await p.click('[data-act="praiseKind"][data-v="암송"]');
+  const hs = await p.$$eval('.seg a', (as) => as.map((a) => a.getBoundingClientRect().height));
+  assert(hs.every((h) => h <= 52), `위쪽 탭 줄바꿈: ${hs}`);
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= 360), '가로 넘침');
+  assert(await visible(p, `text=${D}년 월별 암송`), '기본 연도 아님');
+  await p.click('[data-act="rotYear"][data-d="-1"]');
+  assert(await visible(p, '.rot >> text=시편 1:1'), '이전 해 이동 안 됨');
+  await p.click('[data-act="editRotation"]');
+  await p.selectOption('#f_year', String(D));
+  assert(await p.inputValue('.sheet input[name="v1"]') === '시편 1:1', '값이 유지되지 않음');
+  await p.click('.sheet button[type=submit]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(400);
+  const keys = await p.evaluate(() => Object.keys(window.__fake.data.config.find((x) => x.key === 'reciteRotation').value));
+  assert(keys.length === 1 && keys[0] === `${D}-01`, JSON.stringify(keys));
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

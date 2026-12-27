@@ -574,3 +574,5 @@ a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
 .rot li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 10px; }
 .rot li.on { border-color: var(--c); background: var(--c2); }
 .rot .rm { color: var(--mu); min-width: 2.6em; }
+/* 위쪽 탭: 글자 길이만큼 폭을 나눠 한 줄로 (좁은 화면에서 줄바꿈 방지) */
+.seg a, .seg button { flex: 1 1 auto; min-width: 0; white-space: nowrap; padding-left: 6px; padding-right: 6px; font-size: min(1rem, 4vw); }
