@@ -21,7 +21,7 @@ const KINDS = ['농인', '봉사자'];
 const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
-const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회', '집회(대구교회)', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
+const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회', '교회집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 /** 예전 이름 → 새 이름 (예전 출석 기록도 새 이름으로 보임) */
 const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
 const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '수어교육', '기타'];
@@ -156,7 +156,7 @@ function startSubs() {
     loadState.failed.delete(c);
     RAW[c] = rows;
     if (c === 'attendance') rows = rows.map((a) => (OLD_SERVICE[a.service] ? { ...a, service: OLD_SERVICE[a.service] } : a));
-    if (c === 'events') rows = rows.map(normEvent); // 예전 '총회·집회' → 총회 / 집회(대구교회)
+    if (c === 'events') rows = rows.map(normEvent); // 예전 분류 → 총회 / 교회집회 (js/categories.js)
     if (TRASH[c]) { TRASH[c] = rows.filter((x) => x.deleted); rows = rows.filter((x) => !x.deleted); }
     S[c] = rows;
     scheduleRender();

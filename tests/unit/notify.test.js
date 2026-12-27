@@ -27,11 +27,11 @@ test('T10: 대전도집회 주간은 주중 정기일정 쉼, 주일은 집회�
   assert.equal(sc2.itemsOn('2027-03-07').filter((i) => i.category === REG).length, 3);
 });
 
-test('예전 총회·집회 분류: 알림에서 총회 / 집회(대구교회)로 나뉘고, 예전 선택은 둘 다 받음', () => {
+test('예전 총회·집회 분류: 알림에서 총회 / 교회집회로 나뉘고, 예전 선택은 둘 다 받음', () => {
   const events = [{ id: 'r', title: '대전도집회', date: '2027-03-01', endDate: '2027-03-07', category: '총회·집회' }, { id: 's', title: '춘계 수양회', date: '2027-03-02', category: '총회·집회' }];
   const sc = makeSchedule({ events });
   const cats = sc.itemsOn('2027-03-02').map((i) => i.category);
-  assert.ok(cats.includes('집회(대구교회)') && cats.includes('총회') && !cats.includes('총회·집회'));
+  assert.ok(cats.includes('교회집회') && cats.includes('총회') && !cats.includes('총회·집회'));
 });
 
 test('주중 고정 일정 날짜별 변경: 이 날만 시간·이름 변경, 쉼은 알림에서 빠짐', () => {
