@@ -5,6 +5,7 @@ import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, l
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
+import { normEvent, normCats } from './categories.js';
 import { PRAISE_KINDS, verseRef, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
@@ -19,7 +20,7 @@ const KINDS = ['농인', '봉사자'];
 const isDeaf = (m) => (m.kind || '농인') === '농인';
 const COMM = ['수어', '구화', '필담', '문자', '영상통화'];
 const VISIT_KINDS = ['심방', '상담', '전화', '문자·영상', '기타'];
-const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회·집회', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
+const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육', '교회', '총회', '집회(대구교회)', '소집회', '전국', '전국 농선부', '예배', '행사', '교육', '회의', '공지', '기타'];
 /** 예전 이름 → 새 이름 (예전 출석 기록도 새 이름으로 보임) */
 const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
 const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '수어교육', '기타'];
@@ -55,7 +56,7 @@ const ui = {
 };
 
 function loadCats() {
-  try { return new Set(JSON.parse(localStorage.getItem('dm_ui_cats') || '[]')); } catch { return new Set(); }
+  try { return new Set(normCats(JSON.parse(localStorage.getItem('dm_ui_cats') || '[]'))); } catch { return new Set(); }
 }
 function saveCats() {
   try { localStorage.setItem('dm_ui_cats', JSON.stringify([...ui.sched.only])); } catch { /* 저장 못 해도 동작 */ }
@@ -154,6 +155,7 @@ function startSubs() {
     loadState.failed.delete(c);
     RAW[c] = rows;
     if (c === 'attendance') rows = rows.map((a) => (OLD_SERVICE[a.service] ? { ...a, service: OLD_SERVICE[a.service] } : a));
+    if (c === 'events') rows = rows.map(normEvent); // 예전 '총회·집회' → 총회 / 집회(대구교회)
     if (TRASH[c]) { TRASH[c] = rows.filter((x) => x.deleted); rows = rows.filter((x) => !x.deleted); }
     S[c] = rows;
     scheduleRender();
@@ -1454,12 +1456,15 @@ function monthView() {
       <b>${y}년 ${m}월</b>
       <button class="icon" data-act="schedMonth" data-d="1" aria-label="다음 달">▶</button>
       <button class="ghost small" data-act="schedToday">오늘</button>
+      <button class="ghost small" data-act="print">🖨 인쇄</button>
     </div>
+    <h1 class="print-only">대구교회 농인선교부 ${y}년 ${m}월 일정</h1>
+    ${printMonth(y, m)}
     <div class="cal">
       ${'일월화수목금토'.split('').map((w, i) => `<div class="wd ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</div>`).join('')}
       ${cells.join('')}
     </div>
-    <section class="card">
+    <section class="card no-print">
       <div class="card-head"><h2>${fmtLong(sel)}</h2><button class="ghost small" data-act="addEvent">＋ 일정</button></div>
       ${selEvents.length ? `<ul class="list">${selEvents.map(eventLi).join('')}</ul>` : empty('일정 없음')}
       ${selRoles.length ? `<div class="chips">${selRoles.map((r) => chip(`${r.role}: ${r.person}`, 'role')).join('')}</div>` : ''}
@@ -1473,6 +1478,23 @@ function monthView() {
       <h2>${m}월 일정 ${inMonth.length}</h2>
       ${inMonth.length ? `<ul class="list">${inMonth.map(eventLi).join('')}</ul>` : empty('이 달 일정이 없습니다')}
     </section>`;
+}
+
+/** 인쇄용 달력: 칸마다 그날 일정을 모두(잘리지 않게) 적음. 화면에서는 숨김 */
+function printMonth(y, m) {
+  const lead = new Date(y, m - 1, 1).getDay();
+  const days = new Date(y, m, 0).getDate();
+  const cells = Array.from({ length: lead }, () => '<td class="blank"></td>');
+  for (let d = 1; d <= days; d++) {
+    const day = `${y}-${pad(m)}-${pad(d)}`;
+    const dow = (lead + d - 1) % 7;
+    const evs = dayEvents(day);
+    cells.push(`<td class="${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}"><div class="pd">${d}</div>${evs.map((e) => `<div class="pev cat-${catKey(e.category)}">${e.time ? `<span class="pt">${esc(e.time)}</span> ` : ''}${esc(e.title)}</div>`).join('')}</td>`);
+  }
+  while (cells.length % 7) cells.push('<td class="blank"></td>');
+  const rows = [];
+  for (let i = 0; i < cells.length; i += 7) rows.push(`<tr>${cells.slice(i, i + 7).join('')}</tr>`);
+  return `<table class="pcal print-only"><thead><tr>${'일월화수목금토'.split('').map((w, i) => `<th class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
 }
 
 function yearView() {
@@ -2356,7 +2378,7 @@ const NOTIFY_TIMES = [['eve', '전날 저녁 8시'], ['morn', '당일 아침 7�
 function notifyPrefs() {
   try {
     const v = JSON.parse(localStorage.getItem('dm_notify') || 'null');
-    if (v && Array.isArray(v.cats)) return { cats: v.cats, times: Array.isArray(v.times) ? v.times : ['eve', 'morn'] };
+    if (v && Array.isArray(v.cats)) return { cats: normCats(v.cats), times: Array.isArray(v.times) ? v.times : ['eve', 'morn'] };
   } catch { /* 기본값 */ }
   return { cats: [...NOTIFY_BASE], times: ['eve', 'morn'] };
 }

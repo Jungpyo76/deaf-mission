@@ -708,6 +708,27 @@ await check('월별 암송: 연도 이동(◀▶), 잘못 넣은 해 값을 다�
   await p.context().close();
 });
 
+await check('일정 분류: 예전 총회·집회 → 총회 / 집회(대구교회), 월별 인쇄 달력에 모든 일정', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/schedule');
+  const ym = await p.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+  await seed(p, (ym) => { const f = window.__fake; f.data.events.push(
+    { id: 'g1', title: '대전도집회 (가상)', date: `${ym}-10`, category: '총회·집회' },
+    { id: 'g2', title: '가상 수양회', date: `${ym}-10`, category: '총회·집회' },
+    { id: 'g3', title: '가상 일정 셋', date: `${ym}-10`, category: '교회' }); f.emit('events'); }, ym);
+  await p.waitForTimeout(200);
+  assert(await p.locator('.cal .ev.cat-집회대구교회').count() >= 1 && await p.locator('.cal .ev.cat-총회').count() >= 1, '달력 분류 색 없음');
+  assert(await p.evaluate(() => window.__fake.data.events.find((e) => e.id === 'g1').category) === '총회·집회', '저장 값이 바뀌면 안 됨');
+  await p.click('.cal [data-date$="-10"]');
+  await p.click('.card [data-act="editEvent"] >> nth=0').catch(() => {});
+  await p.emulateMedia({ media: 'print' });
+  const pr = await p.evaluate(() => ({ cal: getComputedStyle(document.querySelector('.cal')).display, pcal: getComputedStyle(document.querySelector('.pcal')).display, text: document.querySelector('.pcal').innerText }));
+  assert(pr.cal === 'none' && pr.pcal === 'table', JSON.stringify(pr).slice(0, 200));
+  assert(['대전도집회 (가상)', '가상 수양회', '가상 일정 셋'].every((t) => pr.text.includes(t)), '인쇄 달력에 일정이 잘림');
+  await p.emulateMedia({ media: 'screen' });
+  assert(await p.locator('.pcal').isHidden(), '화면에 인쇄용 달력이 보임');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

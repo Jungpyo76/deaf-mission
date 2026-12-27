@@ -27,6 +27,13 @@ test('T10: 대전도집회 주간은 주중 정기일정 쉼, 주일은 집회�
   assert.equal(sc2.itemsOn('2027-03-07').filter((i) => i.category === REG).length, 3);
 });
 
+test('예전 총회·집회 분류: 알림에서 총회 / 집회(대구교회)로 나뉘고, 예전 선택은 둘 다 받음', () => {
+  const events = [{ id: 'r', title: '대전도집회', date: '2027-03-01', endDate: '2027-03-07', category: '총회·집회' }, { id: 's', title: '춘계 수양회', date: '2027-03-02', category: '총회·집회' }];
+  const sc = makeSchedule({ events });
+  const cats = sc.itemsOn('2027-03-02').map((i) => i.category);
+  assert.ok(cats.includes('집회(대구교회)') && cats.includes('총회') && !cats.includes('총회·집회'));
+});
+
 test('T10: 특별 일정 주일, 예전 교제 이름, 수어교육 취소 회기 제외', () => {
   const sc = makeSchedule({
     sundays: [{ id: '2027-01-10', off: true, note: '연합' }, { id: '2027-01-24', fellowship: '회별교제 후 팀별교제' }],
