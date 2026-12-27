@@ -51,7 +51,7 @@ const ui = {
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일 말씀' },
   home: { next: false },
-  praise: { kind: '찬송', q: '' },
+  praise: { kind: '찬송', q: '', ry: 0 },
 };
 
 function loadCats() {
@@ -1692,15 +1692,17 @@ function viewPraise() {
     ${fab('addLibrary', `${kind} 추가`)}`;
 }
 
+/** 월별 암송 기본 연도: 12월이고 이번 12월 암송이 없으면 다음 해 */
+const rotYear = () => { const n = nextSunday(); return Number(n.slice(0, 4)) + (n.slice(5, 7) === '12' && !rotation()[n.slice(0, 7)] ? 1 : 0); };
 function rotationCard() {
-  const y = Number(nextSunday().slice(0, 4));
+  const y = ui.praise.ry || rotYear();
   const rot = rotation();
   const cur = nextSunday().slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`).filter((k) => rot[k]?.person || rot[k]?.verse);
   const pending = rotationPlan(rot).ops.length;
   const vid = (v) => { const u = v && safeUrl(matchItem(RECITE, v, S.library)?.video); return u ? ` <a class="vlink small" href="${esc(u)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''; };
   return `<section class="card wide">
-    <div class="card-head"><h2>${y}년 월별 암송</h2><button class="ghost small" data-act="editRotation" data-y="${y}">수정</button></div>
+    <div class="card-head"><h2><button class="ghost small" data-act="rotYear" data-d="-1" aria-label="이전 해">◀</button> ${y}년 월별 암송 <button class="ghost small" data-act="rotYear" data-d="1" aria-label="다음 해">▶</button></h2><button class="ghost small" data-act="editRotation" data-y="${y}">수정</button></div>
     ${months.length ? `<ol class="rot">${months.map((k) => { const r = rot[k]; return `<li class="${k === cur ? 'on' : ''}"><span class="rm">${Number(k.slice(5))}월</span><div class="grow">
         <b>${r.person ? esc(displayNames(splitNames(r.person), r.ids, allMembers()).join(', ')) : '<span class="muted">담당 미정</span>'}</b>${k === cur ? ' <span class="chip tiny">이번 주일</span>' : ''}
         ${r.verse ? `<div class="small">📖 ${esc(r.verse)}${vid(r.verse)}</div>` : ''}</div></li>`; }).join('')}</ol>
@@ -1719,6 +1721,7 @@ function rotationForm(y) {
     fields.push({ name: `m${i}`, label: `${i}월 담당`, type: 'datalist', options: names, placeholder: '비우면 없음' });
     fields.push({ name: `v${i}`, label: `${i}월 암송 구절`, type: 'datalist', options: verses, placeholder: '예: 시편 23:1-3' });
   }
+  let moveFrom = '';
   const fill = (yy) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => { const r = rot[`${yy}-${pad(i + 1)}`] || {}; return [[`m${i + 1}`, r.person ? toInput(splitNames(r.person), r.ids) : ''], [`v${i + 1}`, r.verse || '']]; }).flat());
   openForm({
     title: '월별 암송',
@@ -1738,6 +1741,9 @@ function rotationForm(y) {
         next[`${yy}-${pad(i)}`] = { person: rm.names.join(', '), ids: rm.ids, verse };
       }
       await confirmPeople({ ambiguous: [...new Set(amb)] });
+      if (moveFrom && moveFrom !== yy && await ask(`${moveFrom}년 월별 암송은 지울까요? (${yy}년으로 옮김)`, '지우기')) {
+        for (const k of Object.keys(next)) if (k.startsWith(`${moveFrom}-`)) delete next[k];
+      }
       const plan = rotationPlan(next, prev);
       await db.set('config', 'reciteRotation', { key: 'reciteRotation', value: next });
       await applyRotation(plan);
@@ -1745,8 +1751,14 @@ function rotationForm(y) {
     },
   });
   // 연도를 바꾸면 그 해 값으로 채움
+  // 연도를 바꾸면 그 해 값으로 채움. 그 해가 비어 있으면 입력한 값을 그대로 두어 다른 해로 옮길 수 있게 함
   $modal.querySelector('#f_year')?.addEventListener('change', (e) => {
-    const v = fill(e.target.value);
+    const yy = e.target.value;
+    const hasData = Object.keys(rotation()).some((k) => k.startsWith(`${yy}-`));
+    const srcHas = Object.keys(rot).some((k) => k.startsWith(`${y}-`));
+    if (!hasData && srcHas) { moveFrom = String(y); toast(`${yy}년은 비어 있어 입력한 값을 그대로 두었습니다. 저장하면 ${yy}년으로 들어갑니다`); return; }
+    moveFrom = '';
+    const v = fill(yy);
     for (const [k, val] of Object.entries(v)) { const el = $modal.querySelector(`[name="${k}"]`); if (el) el.value = val; }
   });
 }
@@ -3174,6 +3186,7 @@ const ACTIONS = {
   sampleData,
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
   editRotation: (el) => rotationForm(Number(el.dataset.y)),
+  rotYear: (el) => { ui.praise.ry = (ui.praise.ry || rotYear()) + Number(el.dataset.d); render(); },
   applyRotation: async () => { const plan = rotationPlan(rotation()); await applyRotation(plan); toast(`역할표·주일 순서에 ${plan.ops.length}건 반영했습니다`); },
   praiseKind: (el) => { ui.praise.kind = el.dataset.v; ui.praise.q = ''; render(); },
   addLibrary: () => libraryForm(null),
