@@ -2,6 +2,7 @@
 // 앱(js/app.js)의 정기일정·대전도집회 예외·교제 순환·수어교육 취소 규칙과 같아야 한다 → tests/unit/notify.test.js
 import crypto from 'node:crypto';
 import { normCat, normCats } from '../js/categories.js';
+import { weeklyItems } from '../js/weekly.js';
 
 export const REG = '농인선교부 정기';
 const pad = (n) => String(n).padStart(2, '0');
@@ -55,7 +56,7 @@ export function makeSchedule({ events = [], sundays = [], config = [], courses =
       ];
     }
     if (rev) return [];
-    return WEEKLY.filter((w) => Number(w.dow) === dow).map((w) => ({ time: w.time, title: w.title, category: REG }));
+    return weeklyItems(WEEKLY, cfg('weeklyEx') || {}, day, dow).map((w) => ({ time: w.time, title: w.title, category: REG }));
   }
   const courseOn = (day) => courses.flatMap((c) => (c.sessions || [])
     .filter((s) => s.date === day && (s.status || (s.done ? '완료' : '예정')) !== '취소')

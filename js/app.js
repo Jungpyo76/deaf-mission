@@ -6,6 +6,7 @@ import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from '.
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
 import { normEvent, normCats } from './categories.js';
+import { weeklyItems, exKey } from './weekly.js';
 import { PRAISE_KINDS, verseRef, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
@@ -395,14 +396,14 @@ function fieldHtml(f, v) {
   }
 }
 
-function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit, onDelete }) {
+function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit, onDelete, deleteLabel = '삭제', deleteAsk = '정말 삭제할까요?' }) {
   $modal.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <header><h2>${esc(title)}</h2><button type="button" class="icon" data-close aria-label="닫기">✕</button></header>
       <form novalidate>
         ${fields.map((f) => fieldHtml(f, values[f.name])).join('')}
         <div class="form-actions">
-          ${onDelete ? '<button type="button" class="danger" data-del>삭제</button>' : ''}
+          ${onDelete ? `<button type="button" class="danger" data-del>${esc(deleteLabel)}</button>` : ''}
           <button type="submit" class="primary">${esc(submitLabel)}</button>
         </div>
       </form>
@@ -434,8 +435,8 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
   });
   if (onDelete) {
     $modal.querySelector('[data-del]').addEventListener('click', async () => {
-      if (!await ask('정말 삭제할까요?')) return;
-      try { await onDelete(); closeModal(); toast('삭제했습니다'); } catch (err) { toast('삭제 실패: ' + err.message); }
+      if (!await ask(deleteAsk)) return;
+      try { await onDelete(); closeModal(); toast(deleteLabel === '삭제' ? '삭제했습니다' : `${deleteLabel} 했습니다`); } catch (err) { toast('삭제 실패: ' + err.message); }
     });
   }
   form.querySelectorAll('.photo-field').forEach(bindPhotoField);
@@ -1075,8 +1076,52 @@ const REG = '농인선교부 정기';
 const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAULT_WEEKLY;
 /** 그날의 주중 고정 일정 (달력 표시용 가상 일정) */
 /** 대전도집회 기간에는 주중 고정 일정(수요말씀·봉사자 교제)을 쉼 */
-const weeklyOn = (day) => revivalOn(day) ? [] : weeklyCfg().filter((w) => Number(w.dow) === parse(day).getDay())
-  .map((w, i) => ({ id: `w-${i}-${day}`, title: w.title, time: w.time, date: day, category: REG, virtual: 'weekly' }));
+const weeklyEx = () => S.config.find((x) => x.key === 'weeklyEx')?.value || {};
+/** 날짜별로 바꾼 것(시간·이름·장소·메모·쉼) 반영. 쉬는 날은 '쉼'으로 보여 주어 되돌릴 수 있게 함 */
+const weeklyOn = (day) => revivalOn(day) ? [] : weeklyItems(weeklyCfg(), weeklyEx(), day, parse(day).getDay(), { keepOff: true })
+  .map((w) => ({ id: `w-${w.idx}-${day}`, title: w.off ? `쉼 · ${w.base.title}` : w.title, time: w.off ? '' : w.time, place: w.place, note: w.note || (w.changed && !w.off ? '이 날만 변경' : ''), date: day, category: REG, virtual: 'weekly', off: w.off }));
+
+/** 주중 고정 일정 한 건 수정: 이 날만(날짜별 변경) 또는 매주(고정 일정 자체) */
+function weeklyOccForm(id) {
+  const mt = id.match(/^w-(\d+)-(\d{4}-\d{2}-\d{2})$/);
+  if (!mt) return weeklyForm();
+  const i = Number(mt[1]);
+  const day = mt[2];
+  const base = weeklyCfg()[i];
+  if (!base) return weeklyForm();
+  const key = exKey(day, base.title);
+  const x = weeklyEx()[key];
+  openForm({
+    title: `${base.title} · ${fmtLong(day)}`,
+    fields: [
+      { name: 'scope', label: '바꿀 범위', type: 'select', options: ['이 날만', `매주 (${DOW[base.dow]}요일 고정 일정 자체)`] },
+      { name: 'off', label: '이 날 쉼', type: 'select', options: ['아니요', '예 (이 날 모이지 않음)'] },
+      { name: 'title', label: '이름', required: true },
+      { name: 'time', label: '시간', type: 'time' },
+      { name: 'place', label: '장소 (선택)' },
+      { name: 'note', label: '메모 (선택)', placeholder: '예: 이번 주는 소예배실' },
+    ],
+    values: { scope: '이 날만', off: x?.off ? '예 (이 날 모이지 않음)' : '아니요', title: x?.title || base.title, time: x?.time ?? base.time, place: x?.place || '', note: x?.note || '' },
+    onSubmit: async (d) => {
+      if (d.scope !== '이 날만') {
+        const value = weeklyCfg().map((w, j) => (j === i ? { ...w, title: d.title, time: d.time } : w));
+        return db.set('config', 'weekly', { key: 'weekly', value });
+      }
+      const off = d.off !== '아니요';
+      const next = { ...weeklyEx() };
+      const same = !off && d.title === base.title && d.time === base.time && !d.place && !d.note;
+      if (same) delete next[key];
+      else next[key] = { title: d.title, time: d.time, place: d.place, note: d.note, ...(off ? { off: true } : {}) };
+      // 지난 날짜의 변경 기록은 정리
+      const cut = addDays(today(), -60);
+      for (const k of Object.keys(next)) if (k.slice(0, 10) < cut) delete next[k];
+      return db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next });
+    },
+    onDelete: x ? async () => { const next = { ...weeklyEx() }; delete next[key]; await db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next }); } : null,
+    deleteLabel: '원래대로',
+    deleteAsk: '이 날 바꾼 내용을 지우고 고정 일정대로 되돌릴까요?',
+  });
+}
 
 /** 주일 고정 일정 (봉사자 모임 · 주일 말씀 · 오후 교제) — 주일 순서 설정에서 만들어짐 */
 function sundayOn(day) {
@@ -3093,7 +3138,7 @@ const ACTIONS = {
   addNotice: () => eventForm(null, { category: '공지', date: today() }),
   editEvent: (el) => {
     const id = el.dataset.id;
-    if (id.startsWith('w-')) return weeklyForm();
+    if (id.startsWith('w-')) return weeklyOccForm(id);
     if (id.startsWith('s-')) { ACTIONS.gotoSunday({ dataset: { date: id.slice(4) } }); return; }
     if (id.startsWith('c-')) { location.hash = `#/edu/${id.split('-')[1]}`; return; }
     eventForm(S.events.find((e) => e.id === id));
