@@ -577,6 +577,29 @@ await check('수송 담당: 운전자 지정 시 ID 저장', async () => {
   await p.context().close();
 });
 
+await check('수송: 이번 주 운행 안 함 → 운전자 미정 경고에서 빠짐', async () => {
+  const p = await open({ email: 'bus@example.test', roles: ['transport'] }, '#/home');
+  const d = await sunOf(p);
+  const before = await p.locator('.ready').innerText();
+  assert(/운전자 미정 \d+/.test(before), '처음엔 운전자 미정 경고가 있어야 함: ' + before.replace(/\n/g, ' '));
+  const n0 = Number(before.match(/운전자 미정 (\d+)/)[1]);
+  await p.goto(p.url().replace(/#.*/, '#/transport'));
+  await p.waitForTimeout(200);
+  await p.click(`[data-act="editTransport"][data-date="${d}"]`);
+  await p.locator('.sheet label.check:has(input[name="transportSkip"])').first().click();
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(250);
+  const sd = await p.evaluate((dd) => window.__fake.data.sundays.find((x) => x.id === dd || x.date === dd), d);
+  assert(sd.transportSkip?.length === 1, JSON.stringify(sd));
+  assert(await p.locator('.tpt.off >> text=이번 주 운행 안 함').count() >= 1, '수송 화면에 운행 안 함 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/home'));
+  await p.waitForTimeout(250);
+  const after = await p.locator('.ready').innerText();
+  const n1 = Number((after.match(/운전자 미정 (\d+)/) || [0, 0])[1]);
+  assert(n1 === n0 - 1, `경고 수 ${n0} → ${n1}`);
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

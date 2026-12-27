@@ -522,7 +522,7 @@ function sundayReadiness(date) {
   const T = tpl();
   const p = sundayPlan(date);
   const persons = Object.fromEntries(T.worshipOrder.map((o) => [o, splitNames(personsFor(date, o))]));
-  const transport = ['pickup', 'dropoff'].flatMap((kind) => (transportCfg()[kind] || []).map((pt) => ({ label: `${TKIND[kind][1]} ${pt.name}`, driver: driverFor(date, kind, pt).name })));
+  const transport = ['pickup', 'dropoff'].flatMap((kind) => (transportCfg()[kind] || []).filter((pt) => !skipped(date, kind, pt)).map((pt) => ({ label: `${TKIND[kind][1]} ${pt.name}`, driver: driverFor(date, kind, pt).name })));
   return readiness({ off: p.off, order: T.worshipOrder, persons, entries: roleEntries(date), transport, todos: openTodos(), today: today() });
 }
 
@@ -535,7 +535,7 @@ function myWork() {
   const roles = S.roles.filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
     .sort(byDate).map((r) => ({ date: r.date, text: `${r.role}${r.note ? ` · ${r.note}` : ''}`, link: '#/roles' }));
   const drives = [0, 7, 14, 21].map((n) => addDays(nextSunday(), n)).flatMap((date) => ['pickup', 'dropoff'].flatMap((kind) =>
-    (transportCfg()[kind] || []).filter((pt) => { const d = driverFor(date, kind, pt); return isMine(d.names, d.ids, m); })
+    (transportCfg()[kind] || []).filter((pt) => { if (skipped(date, kind, pt)) return false; const d = driverFor(date, kind, pt); return isMine(d.names, d.ids, m); })
       .map((pt) => ({ date, text: `🚐 ${TKIND[kind][1]} ${pt.name}${timeFor(date, kind, pt).time ? ` ${timeFor(date, kind, pt).time}` : ''}`, link: '#/transport' }))));
   const todos = openTodos().filter((x) => isMine(splitNames(x.who), x.whoIds, m));
   return { items: [...roles, ...drives].sort(byDate), todos };
@@ -1548,6 +1548,7 @@ function sundayCard(date, compact = false) {
     const pts = transportCfg()[kind] || [];
     if (!pts.length) return '';
     return `<div class="small">${TKIND[kind][2]} ${pts.map((pt) => {
+      if (skipped(date, kind, pt)) return `${esc(pt.name)} <span class="muted">운행 안 함</span>`;
       const d = driverFor(date, kind, pt).name;
       const tm = timeFor(date, kind, pt);
       return `${esc(pt.name)}${tm.time ? ` <span class="${tm.changed ? 'chg' : 'muted'}">${esc(tm.time)}</span>` : ''} ${d ? `<b>${esc(d)}</b>` : '<span class="miss">미정</span>'}`;
@@ -1650,7 +1651,7 @@ function sundayForm(date) {
     },
     onDelete: p.saved ? async () => {
       const keep = S.sundays.find((x) => x.id === date);
-      await db.set('sundays', date, { date, transport: keep?.transport || {}, transportTimes: keep?.transportTimes || {}, transportNote: keep?.transportNote || '' });
+      await db.set('sundays', date, { date, transport: keep?.transport || {}, transportTimes: keep?.transportTimes || {}, transportSkip: keep?.transportSkip || [], transportNote: keep?.transportNote || '' });
     } : null,
   });
 }
@@ -1735,6 +1736,9 @@ const DEFAULT_TRANSPORT = {
 };
 const transportCfg = () => S.config.find((x) => x.key === 'transport')?.value || DEFAULT_TRANSPORT;
 const TKIND = { pickup: ['P', '아침 픽업', '🌅'], dropoff: ['D', '오후 하차', '🌇'] };
+/** 그 주일에 '운행 안 함'으로 표시한 지점인지 (sundays.transportSkip: ['P:지점', ...]) */
+const tKey = (kind, pt) => `${TKIND[kind][0]}:${pt.name}`;
+const skipped = (date, kind, pt) => (S.sundays.find((x) => x.id === date)?.transportSkip || []).includes(tKey(kind, pt));
 
 /** sundays 문서를 다른 필드는 그대로 두고 일부만 저장 */
 async function saveSunday(date, patch) {
@@ -1769,6 +1773,10 @@ function transportBlock(date, kind) {
       const d = driverFor(date, kind, pt);
       const tm = timeFor(date, kind, pt);
       const riders = ridersFor(kind, pt.name);
+      if (skipped(date, kind, pt)) return `<div class="tpt off">
+        <div class="tname">${esc(pt.name)}</div>
+        <div class="tdrv"><span class="muted">⏸ 이번 주 운행 안 함</span></div>
+      </div>`;
       return `<div class="tpt">
         <div class="tname">${esc(pt.name)}${tm.time ? ` <span class="${tm.changed ? 'chg' : 'muted'} small">${esc(tm.time)}${tm.changed ? ` (평소 ${esc(pt.time || '-')})` : ''}</span>` : ''}</div>
         <div class="tdrv">${d.name ? `🚐 <b>${esc(d.name)}</b>${d.custom ? '' : ' <span class="muted tiny-t">기본</span>'}` : '<span class="miss">운전자 미정</span>'}</div>
@@ -1781,7 +1789,7 @@ function viewTransport() {
   const { y, m } = ui.roles;
   const sundays = sundaysOfMonth(y, m);
   const count = {};
-  sundays.forEach((date) => ['pickup', 'dropoff'].forEach((kind) => (transportCfg()[kind] || []).forEach((pt) => {
+  sundays.forEach((date) => ['pickup', 'dropoff'].forEach((kind) => (transportCfg()[kind] || []).filter((pt) => !skipped(date, kind, pt)).forEach((pt) => {
     driverFor(date, kind, pt).name.split(/\s*,\s*/).filter(Boolean).forEach((n) => { count[n] = (count[n] || 0) + 1; });
   })));
   const people = Object.entries(count).sort((a, b) => b[1] - a[1]);
@@ -1823,6 +1831,9 @@ function transportForm(date) {
     values[name] = toInput(dr.names, dr.ids);
     values[`${name}t`] = timeFor(date, kind, pt).time;
   }));
+  const allPts = ['pickup', 'dropoff'].flatMap((kind) => (cfg[kind] || []).map((pt) => ({ value: tKey(kind, pt), label: `${TKIND[kind][2]} ${TKIND[kind][1]} · ${pt.name}${ridersFor(kind, pt.name).length ? '' : ' (탑승 등록 없음)'}` })));
+  if (allPts.length) fields.push({ name: 'transportSkip', label: '이번 주 운행 안 함', type: 'checks', options: allPts, help: '타실 분이 없는 지점을 체크하면 운전자 미정 경고와 나의 할 일에서 빠집니다.' });
+  values.transportSkip = S.sundays.find((x) => x.id === date)?.transportSkip || [];
   fields.push({ name: 'transportNote', label: '수송 메모', placeholder: '예: 둔산 픽업 10분 늦게 출발' });
   values.transportNote = S.sundays.find((x) => x.id === date)?.transportNote || '';
   openForm({
@@ -1843,7 +1854,9 @@ function transportForm(date) {
         if (t && t !== (pt.time || '')) transportTimes[key] = t;
       }));
       await confirmPeople({ ambiguous: [...new Set(amb)] });
-      await saveSunday(date, { transport, transportIds, transportTimes, transportNote: d.transportNote });
+      const keys = new Set(allPts.map((x) => x.value));
+      const transportSkip = (d.transportSkip || []).filter((k) => keys.has(k));
+      await saveSunday(date, { transport, transportIds, transportTimes, transportSkip, transportNote: d.transportNote });
     },
   });
 }

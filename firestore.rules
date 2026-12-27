@@ -82,7 +82,7 @@ service cloud.firestore {
     match /sundays/{id} {
       allow read: if active();
       allow create, update: if canManage()
-        || (hasAny(['transport']) && onlyKeys(['date', 'transport', 'transportIds', 'transportTimes', 'transportNote']));
+        || (hasAny(['transport']) && onlyKeys(['date', 'transport', 'transportIds', 'transportTimes', 'transportSkip', 'transportNote']));
       allow delete: if canManage();
     }
     match /config/{key} {
