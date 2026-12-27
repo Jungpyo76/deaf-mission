@@ -634,6 +634,34 @@ await check('찬송·암송: 목록 추가 → 주일 기록과 번호로 연결
   await v.context().close();
 });
 
+await check('월별 암송 담당: 입력 → 역할표·주일 순서 기본값, 칸에서 바꾸면 그 주만', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home');
+  const d = await sunOf(p);
+  const [yy, mm] = [d.slice(0, 4), Number(d.slice(5, 7))];
+  await p.goto(p.url().replace(/#.*/, '#/praise'));
+  await p.click('[data-act="praiseKind"][data-v="암송"]');
+  await p.click('[data-act="editRotation"]');
+  await p.selectOption('#f_year', yy);
+  await p.fill(`.sheet input[name="m${mm}"]`, '가상봉사자');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  const cfg = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'reciteRotation'));
+  assert(cfg?.value[`${yy}-${String(mm).padStart(2, '0')}`]?.ids?.[0] === 'v1', JSON.stringify(cfg));
+  assert(await p.locator('.rot li.on >> text=가상봉사자').count() === 1, '이번 달 강조 없음');
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(200);
+  const cell = p.locator(`[data-act="editRoleCell"][data-date="${d}"][data-role="암송"]`);
+  assert((await cell.innerText()).includes('가상봉사자') && (await cell.innerText()).includes('월별 순서'), '역할표 기본값 없음');
+  assert(await p.evaluate(() => window.__fake.data.roles.length) === 0, '기본값이 저장되면 안 됨');
+  await cell.click();
+  assert((await p.inputValue('.sheet input[name="person"]')).includes('가상봉사자'), '입력 칸에 기본값 없음');
+  await p.fill('.sheet input[name="person"]', '가상성도2');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  assert(!(await cell.innerText()).includes('월별 순서') && (await cell.innerText()).includes('가상성도2'), '그 주 변경 안 됨');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

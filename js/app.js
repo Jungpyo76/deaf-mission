@@ -297,7 +297,7 @@ const ACT_PERM = {
   addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
   attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
   addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
-  bulkCancel: 'schedule.write', bulkSave: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write',
   addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
   editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
   addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
@@ -536,7 +536,7 @@ function myWork() {
   if (!m) return null;
   const t = today();
   const until = addDays(t, 28);
-  const roles = S.roles.filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
+  const roles = rolesView().filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
     .sort(byDate).map((r) => ({ date: r.date, text: `${r.role}${r.note ? ` · ${r.note}` : ''}`, link: '#/roles' }));
   const drives = [0, 7, 14, 21].map((n) => addDays(nextSunday(), n)).flatMap((date) => ['pickup', 'dropoff'].flatMap((kind) =>
     (transportCfg()[kind] || []).filter((pt) => { if (skipped(date, kind, pt)) return false; const d = driverFor(date, kind, pt); return isMine(d.names, d.ids, m); })
@@ -1128,6 +1128,26 @@ const AVOID = '대전도집회 기간 건너뛰기';
 
 const courseStatus = (s) => s.status || (s.done ? '완료' : '예정');
 const revivalOn = (day) => S.events.some((e) => /대전도집회/.test(e.title || '') && onDay(e, day));
+/* 월별 암송 담당 (config 'reciteRotation': { 'YYYY-MM': { person, ids } }) — 그 달 주일에 암송 배정이 없으면 기본값으로 */
+const RECITE = '암송';
+const rotation = () => S.config.find((x) => x.key === 'reciteRotation')?.value || {};
+let rolesCache = null;
+/** 역할표 + 월별 암송 기본값(가상, 저장 안 됨). 실제 배정이 있으면 그것이 우선 */
+function rolesView() {
+  if (rolesCache && rolesCache.src === S.roles && rolesCache.cfg === S.config && rolesCache.ev === S.events) return rolesCache.list;
+  const rot = rotation();
+  const virt = [];
+  for (const [ym, r] of Object.entries(rot)) {
+    if (!r?.person || !/^\d{4}-\d{2}$/.test(ym)) continue;
+    for (const date of sundaysOfMonth(Number(ym.slice(0, 4)), Number(ym.slice(5)))) {
+      if (revivalOn(date) || S.roles.some((x) => x.date === date && x.role === RECITE)) continue;
+      virt.push({ id: `rot-${date}`, date, role: RECITE, person: r.person, personIds: r.ids || [], virtual: true });
+    }
+  }
+  const list = virt.length ? [...S.roles, ...virt] : S.roles;
+  rolesCache = { src: S.roles, cfg: S.config, ev: S.events, list };
+  return list;
+}
 
 function parseSkip(text, year) {
   return new Set(String(text || '').split(/[,\s]+/).filter(Boolean).map((t) => {
@@ -1385,7 +1405,7 @@ function monthView() {
     const all = dayEvents(day);
     const isReg = (e) => e.virtual === 'weekly' || e.virtual === 'sunday';
     const evs = [...all.filter((e) => !isReg(e)), ...all.filter(isReg)]; // 칸에는 특별 일정을 먼저
-    const hasRole = S.roles.some((r) => r.date === day);
+    const hasRole = rolesView().some((r) => r.date === day);
     const dow = (lead + d - 1) % 7;
     cells.push(`<button class="cell ${day === t ? 'today' : ''} ${day === sel ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" data-act="pickDay" data-date="${day}">
       <span class="dn">${d}</span>
@@ -1396,7 +1416,7 @@ function monthView() {
     </button>`);
   }
   const selEvents = dayEvents(sel);
-  const selRoles = S.roles.filter((r) => r.date === sel);
+  const selRoles = rolesView().filter((r) => r.date === sel);
   const inMonth = [...schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`),
     ...(catOn(REG) ? sundaysOfMonth(y, m).flatMap(sundayDigest) : [])].sort(byDate);
   return `
@@ -1510,9 +1530,9 @@ function sundayPlan(date) {
 const birthdaysIn = (month) => S.members
   .filter((m) => m.birth && m.status !== '이사·전출' && parse(m.birth).getMonth() + 1 === month)
   .sort((a, b) => parse(a.birth).getDate() - parse(b.birth).getDate());
-const personsFor = (date, role) => S.roles.filter((r) => r.date === date && r.role === role).flatMap((r) => shown(r.person, r.personIds)).join(', ');
+const personsFor = (date, role) => rolesView().filter((r) => r.date === date && r.role === role).flatMap((r) => shown(r.person, r.personIds)).join(', ');
 /** 그날 역할 배정 (겸임 점검용) */
-const roleEntries = (date) => S.roles.filter((r) => r.date === date).map((r) => ({ id: r.id, role: r.role, names: shown(r.person, r.personIds), ids: r.personIds || [] }));
+const roleEntries = (date) => rolesView().filter((r) => r.date === date).map((r) => ({ id: r.id, role: r.role, names: shown(r.person, r.personIds), ids: r.personIds || [] }));
 
 function sundayCard(date, compact = false) {
   const T = tpl();
@@ -1603,7 +1623,7 @@ const libraryOf = (kind) => S.library.filter((x) => x.kind === kind && !x.delete
 function viewPraise() {
   const kind = ui.praise.kind;
   const y = new Date().getFullYear();
-  const usage = usageList(S.sundays, S.roles, S.library).filter((u) => u.kind === kind);
+  const usage = usageList(S.sundays, rolesView(), S.library).filter((u) => u.kind === kind);
   const st = usageStats(usage, y);
   const list = libraryOf(kind);
   const recent = usage.slice(0, 30);
@@ -1614,6 +1634,7 @@ function viewPraise() {
     <div class="seg" role="group" aria-label="찬송·암송">
       ${PRAISE_KINDS.map((k) => `<button type="button" class="${k === kind ? 'on' : ''}" data-act="praiseKind" data-v="${k}" aria-pressed="${k === kind}">${k === '찬송' ? '🎵 찬송' : '📖 암송'}</button>`).join('')}
     </div>
+    ${kind === RECITE ? rotationCard() : ''}
     <section class="card wide">
       <div class="card-head"><h2>${kind} 목록 <span class="muted small">${list.length}</span></h2></div>
       ${list.length ? `<div class="searchbar"><input type="search" id="praiseSearch" placeholder="${kind === '찬송' ? '번호·제목' : '장절·본문'} 찾기" value="${esc(ui.praise.q)}" aria-label="${kind} 찾기"></div>
@@ -1642,6 +1663,51 @@ function viewPraise() {
       <div class="chips">${orphans.slice(0, 20).map((u) => `<button type="button" class="ghost small" data-act="addFromUsage" data-text="${esc(u.text)}">＋ ${esc(u.text)}</button>`).join('')}</div>
     </section>` : ''}
     ${fab('addLibrary', `${kind} 추가`)}`;
+}
+
+function rotationCard() {
+  const y = Number(nextSunday().slice(0, 4));
+  const rot = rotation();
+  const cur = nextSunday().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
+  const any = months.some((k) => rot[k]?.person);
+  return `<section class="card wide">
+    <div class="card-head"><h2>${y}년 월별 암송 담당</h2><button class="ghost small" data-act="editRotation" data-y="${y}">수정</button></div>
+    ${any ? `<ol class="rot">${months.filter((k) => rot[k]?.person).map((k) => `<li class="${k === cur ? 'on' : ''}"><span class="rm">${Number(k.slice(5))}월</span><b>${esc(displayNames(splitNames(rot[k].person), rot[k].ids, allMembers()).join(', '))}</b>${k === cur ? ' <span class="chip tiny">이번 주일</span>' : ''}</li>`).join('')}</ol>
+      <p class="muted small">그 달 주일에 암송 배정이 없으면 역할표·주일 순서에 이 사람이 '월별 순서'로 나옵니다. 역할표에서 칸을 눌러 바꾸면 그 주만 바뀝니다. 대전도집회 주일은 제외합니다.</p>`
+      : empty('월별 암송 담당이 없습니다. 수정을 눌러 달마다 담당자를 적으세요.')}
+  </section>`;
+}
+
+function rotationForm(y) {
+  const rot = rotation();
+  const names = peopleFor(RECITE);
+  const fields = [{ name: 'year', label: '연도', type: 'select', options: [String(y - 1), String(y), String(y + 1)] }];
+  for (let i = 1; i <= 12; i++) fields.push({ name: `m${i}`, label: `${i}월`, type: 'datalist', options: names, placeholder: '암송 담당 (비우면 없음)' });
+  const fill = (yy) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => { const r = rot[`${yy}-${pad(i + 1)}`]; return [`m${i + 1}`, r ? toInput(splitNames(r.person), r.ids) : '']; }));
+  openForm({
+    title: '월별 암송 담당',
+    fields,
+    values: { year: String(y), ...fill(y) },
+    onSubmit: async (d) => {
+      const yy = d.year;
+      const next = Object.fromEntries(Object.entries(rotation()).filter(([k]) => !k.startsWith(`${yy}-`)));
+      const amb = [];
+      for (let i = 1; i <= 12; i++) {
+        if (!d[`m${i}`]) continue;
+        const rm = resolveMany(d[`m${i}`], S.members);
+        amb.push(...rm.ambiguous);
+        next[`${yy}-${pad(i)}`] = { person: rm.names.join(', '), ids: rm.ids };
+      }
+      await confirmPeople({ ambiguous: [...new Set(amb)] });
+      return db.set('config', 'reciteRotation', { key: 'reciteRotation', value: next });
+    },
+  });
+  // 연도를 바꾸면 그 해 값으로 채움
+  $modal.querySelector('#f_year')?.addEventListener('change', (e) => {
+    const v = fill(e.target.value);
+    for (const [k, val] of Object.entries(v)) { const el = $modal.querySelector(`[name="${k}"]`); if (el) el.value = val; }
+  });
 }
 
 function applyPraiseFilter() {
@@ -2004,7 +2070,7 @@ function roleForm(r, preset = {}) {
 function viewRoles() {
   const { y, m } = ui.roles;
   const key = `${y}-${pad(m)}`;
-  const monthRoles = S.roles.filter((r) => (r.date || '').slice(0, 7) === key);
+  const monthRoles = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
   const dates = [...new Set([...sundaysOfMonth(y, m), ...monthRoles.map((r) => r.date)])].sort();
   const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
   const t = today();
@@ -2031,7 +2097,7 @@ function viewRoles() {
           ${types.map((rt) => {
             const rs = monthRoles.filter((r) => r.date === d && r.role === rt);
             return `<td class="tap" data-act="editRoleCell" data-date="${d}" data-role="${esc(rt)}">
-              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
+              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.virtual ? '<div class="muted tiny-t">월별 순서</div>' : ''}${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
           }).join('')}
         </tr>`).join('')}</tbody>
       </table>
@@ -2982,7 +3048,8 @@ const ACTIONS = {
   editRoleCell: (el) => {
     const { date, role } = el.dataset;
     const ex = S.roles.filter((r) => r.date === date && r.role === role);
-    roleForm(ex[0] || null, { date, role });
+    const rot = ex.length ? null : rolesView().find((r) => r.virtual && r.date === date && r.role === role);
+    roleForm(ex[0] || null, { date, role, ...(rot ? { person: toInput(splitNames(rot.person), rot.personIds) } : {}) });
   },
   rolesMonth: (el) => {
     const r = ui.roles;
@@ -3065,6 +3132,7 @@ const ACTIONS = {
   exportData,
   sampleData,
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
+  editRotation: (el) => rotationForm(Number(el.dataset.y)),
   praiseKind: (el) => { ui.praise.kind = el.dataset.v; ui.praise.q = ''; render(); },
   addLibrary: () => libraryForm(null),
   editLibrary: (el) => { const it = S.library.find((x) => x.id === el.dataset.id); if (it && can(user, 'schedule.write')) libraryForm(it); },
