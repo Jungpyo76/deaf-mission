@@ -7,6 +7,7 @@ import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
 import { normEvent, normCats } from './categories.js';
 import { weeklyItems, exKey } from './weekly.js';
+import { ABSENCE_DEFAULT, sundaySessions, absenceStreak, effectiveStatus } from './absence.js';
 import { PRAISE_KINDS, verseRef, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
@@ -106,6 +107,27 @@ function peopleFor(area, valueOf = (m) => labelOf(m, S.members)) {
   return [...ms.filter(fits).map((m) => ({ value: valueOf(m), label: `★ ${area}` })), ...ms.filter((m) => !fits(m)).map((m) => ({ value: valueOf(m) }))];
 }
 const dlOptions = (opts) => opts.map((o) => (typeof o === 'string' ? `<option value="${esc(o)}">` : `<option value="${esc(o.value)}"${o.label ? ` label="${esc(o.label)}"` : ''}>`)).join('');
+/* ---- 장기결석 자동 표시: 저장된 상태는 그대로, 화면에서만 (config 'absence': { weeks }) ---- */
+const absenceWeeks = () => { const v = S.config.find((x) => x.key === 'absence')?.value?.weeks; return v == null ? ABSENCE_DEFAULT : Number(v) || 0; };
+let absCache = null;
+function absenceInfo(m) {
+  if (!absCache || absCache.att !== S.attendance || absCache.cfg !== S.config || absCache.day !== today()) {
+    absCache = { att: S.attendance, cfg: S.config, day: today(), ss: sundaySessions(S.attendance, today()), map: new Map() };
+  }
+  const key = `${m.id}|${m.registered || ''}|${m.status || ''}`;
+  if (!absCache.map.has(key)) {
+    const streak = absenceStreak(m, absCache.ss);
+    absCache.map.set(key, { ...streak, ...effectiveStatus(m, streak, absenceWeeks()) });
+  }
+  return absCache.map.get(key);
+}
+/** 화면에 보일 상태 (자동 장기결석 포함) */
+const statusOf = (m) => absenceInfo(m).status;
+const statusChip = (m, hideNormal = false) => {
+  const a = absenceInfo(m);
+  if (hideNormal && a.status === '출석') return '';
+  return a.auto ? `<span class="chip st-장기결석" title="최근 주일 ${a.n}주 연속 결석 (자동)">장기결석 · 자동</span>` : chip(a.status, 'st-' + a.status);
+};
 const activeMembers = () =>
   S.members.filter((m) => !['이사·전출'].includes(m.status)).sort(byName);
 
@@ -300,7 +322,7 @@ const ACT_PERM = {
   addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
   attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
   addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
-  bulkCancel: 'schedule.write', bulkSave: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write', applyRotation: 'schedule.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write', absenceWeeks: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write', applyRotation: 'schedule.write',
   addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
   editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
   addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
@@ -697,7 +719,7 @@ function viewZones() {
 
 function viewMembers() {
   const list = [...S.members].sort(byName);
-  const counts = Object.fromEntries(MEMBER_STATUS.map((s) => [s, list.filter((m) => m.status === s).length]));
+  const counts = Object.fromEntries(MEMBER_STATUS.map((s) => [s, list.filter((m) => statusOf(m) === s).length]));
   return `
     ${memberSubTabs('members')}
     <div class="searchbar">
@@ -710,11 +732,11 @@ function viewMembers() {
       ${['전체', ...MEMBER_STATUS].map((s) => `<button class="fchip ${ui.memberStatus === s ? 'on' : ''}" data-act="memberStatus" data-v="${s}" aria-pressed="${ui.memberStatus === s}">${s}${s === '전체' ? ` ${list.length}` : counts[s] ? ` ${counts[s]}` : ''}</button>`).join('')}
     </div>
     ${list.length ? `<ul class="list members">${list.map((m) => `
-      <li class="member-item" data-kind="${esc(m.kind || '농인')}" data-status="${esc(m.status || '')}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
+      <li class="member-item" data-kind="${esc(m.kind || '농인')}" data-status="${esc(statusOf(m))}" data-search="${esc([m.name, m.group, m.club, m.position, m.team, m.phone, m.note, m.pickup, m.dropoff].join(' ').toLowerCase())}">
         <a href="#/member/${m.id}" class="row">
           ${avatar(m)}
           <div class="grow">
-            <div class="name">${esc(m.name)} ${isDeaf(m) ? '' : chip('봉사자', 'vol')} ${m.status && m.status !== '출석' ? chip(m.status, 'st-' + m.status) : ''}</div>
+            <div class="name">${esc(m.name)} ${isDeaf(m) ? '' : chip('봉사자', 'vol')} ${statusChip(m, true)}</div>
             <div class="muted small">${esc([m.group, m.club, m.position].filter(Boolean).join(' · '))}</div>
           </div>
           <div class="comm">${(m.comm || []).slice(0, 2).map((c) => chip(c, 'tiny')).join('')}</div>
@@ -812,7 +834,8 @@ function viewMember(id) {
       <div class="row">
         ${m.photo ? `<button type="button" class="photo-btn" data-act="viewPhoto" data-id="${id}" aria-label="사진 크게 보기">${avatar(m, 'lg')}</button>` : avatar(m, 'lg')}
         <div class="grow">
-          <h2>${esc(m.name)} ${m.status ? chip(m.status, 'st-' + m.status) : ''}</h2>
+          <h2>${esc(m.name)} ${m.status || absenceInfo(m).auto ? statusChip(m) : ''}</h2>
+          ${absenceInfo(m).auto ? `<div class="small bad-t">최근 주일 ${absenceInfo(m).n}주 연속 결석${absenceInfo(m).last ? ` · 마지막 출석 ${fmt(absenceInfo(m).last)}` : ''} — 다시 출석하면 자동으로 풀립니다</div>` : ''}
           <div class="muted">${esc([m.group, m.club, m.team, m.gender].filter(Boolean).join(' · '))}</div>
           ${m.position ? `<div class="small"><b>${esc(m.position)}</b></div>` : ''}
         </div>
@@ -2586,6 +2609,14 @@ function viewSettings() {
     </section>
 
     <section class="card">
+      <h2>장기결석 기준</h2>
+      <p class="small">상태가 '출석'·'새가족'인 성도가 <b>주일 말씀에 ${absenceWeeks() ? `${absenceWeeks()}주` : '-'} 연속 결석</b>하면 성도 정보에 '장기결석 · 자동'으로 표시합니다. 출석을 부르지 않은 주일은 세지 않고, 다시 출석하면 자동으로 풀립니다. 저장된 상태는 바꾸지 않습니다.</p>
+      <div class="seg" role="group" aria-label="장기결석 기준">
+        ${[0, 3, 4, 6, 8, 12].map((w) => `<button type="button" class="${absenceWeeks() === w ? 'on' : ''}" data-act="absenceWeeks" data-v="${w}" aria-pressed="${absenceWeeks() === w}">${w ? `${w}주` : '끄기'}</button>`).join('')}
+      </div>
+    </section>
+
+    <section class="card">
       <h2>주일 고정 일정</h2>
       ${templateSummary()}
       <button class="ghost small" data-act="editTemplate">수정</button>
@@ -3278,6 +3309,7 @@ const ACTIONS = {
   editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,
+  absenceWeeks: async (el) => { await db.set('config', 'absence', { key: 'absence', value: { weeks: Number(el.dataset.v) } }); toast(Number(el.dataset.v) ? `장기결석 기준: ${el.dataset.v}주 연속 결석` : '장기결석 자동 표시를 껐습니다'); },
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
   editRotation: (el) => rotationForm(Number(el.dataset.y)),
   rotYear: (el) => { ui.praise.ry = (ui.praise.ry || rotYear()) + Number(el.dataset.d); render(); },

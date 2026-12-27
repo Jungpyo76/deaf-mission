@@ -820,6 +820,34 @@ await check('구역편성: 봉사자도 구역에 편성되어 구역 카드·�
   await p.context().close();
 });
 
+await check('장기결석 자동: 주일 4주 연속 결석이면 표시(저장 값 유지), 기준 바꾸기, 다시 출석하면 풀림', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/members');
+  const dates = await p.evaluate(() => { const out = []; const d = new Date(); d.setDate(d.getDate() - d.getDay() - 7); for (let i = 0; i < 4; i++) { out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); d.setDate(d.getDate() - 7); } return out; });
+  await seed(p, (ds) => { const f = window.__fake; f.data.members.find((m) => m.id === 'm1').status = '출석'; f.data.attendance = [];
+    for (const d of ds) f.data.attendance.push({ id: `${d}_sun`, date: d, service: '주일 말씀', present: ['m2'] }); f.emit('members'); f.emit('attendance'); }, dates);
+  await p.waitForTimeout(200);
+  const item = (id) => p.locator(`.member-item:has(a[href="#/member/${id}"])`);
+  assert(await item('m1').locator('text=장기결석 · 자동').count() === 1, '자동 장기결석 표시 없음');
+  assert(await item('m2').locator('text=장기결석').count() === 0, '출석자가 장기결석');
+  await p.click('[data-act="memberStatus"][data-v="장기결석"]');
+  assert(await item('m1').isVisible() && !(await item('m2').isVisible()), '상태 필터에 반영 안 됨');
+  assert(await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'm1').status) === '출석', '저장 값이 바뀌면 안 됨');
+  await p.goto(p.url().replace(/#.*/, '#/member/m1'));
+  assert(await visible(p, 'text=4주 연속 결석'), '상세 안내 없음');
+  // 기준 6주로
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.click('[data-act="absenceWeeks"][data-v="6"]');
+  await p.waitForTimeout(200);
+  assert((await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'absence')?.value?.weeks)) === 6, '기준 저장 안 됨');
+  await p.goto(p.url().replace(/#.*/, '#/members'));
+  assert(await item('m1').locator('text=장기결석').count() === 0, '6주 기준인데 표시됨');
+  // 4주로 되돌리고 가장 최근 주일에 출석
+  await seed(p, (d) => { const f = window.__fake; f.data.config.find((x) => x.key === 'absence').value.weeks = 4; f.data.attendance.find((a) => a.date === d).present.push('m1'); f.emit('config'); f.emit('attendance'); }, dates[0]);
+  await p.waitForTimeout(200);
+  assert(await item('m1').locator('text=장기결석').count() === 0, '다시 출석했는데 풀리지 않음');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();
