@@ -67,3 +67,10 @@ export function usageStats(usage, year) {
 
 /** 영상 주소는 http(s)만 */
 export const safeUrl = (u) => (/^https?:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : '');
+
+/** 암송 글자에서 장절만: '벧전 1:8-9 예수를 …' → '벧전 1:8-9'. 장절이 없으면 그대로 */
+export function verseRef(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/^((?:[1-3]\s*)?[가-힣A-Za-z]+(?:\s*[가-힣A-Za-z]+)?\s*\d+\s*[:：장]\s*\d+(?:\s*절)?(?:\s*[-~,]\s*\d+(?:\s*[:：]\s*\d+)?(?:\s*절)?)*)/);
+  return m ? m[1].trim() : t;
+}

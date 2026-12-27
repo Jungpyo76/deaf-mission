@@ -50,3 +50,13 @@ test('편집 칸 글자, 영상 주소 검사', () => {
   assert.equal(safeUrl('javascript:alert(1)'), '');
   assert.equal(safeUrl('http://x.y/"onerror'), '');
 });
+
+test('암송 장절만 보이기', async () => {
+  const { verseRef } = await import('../../js/praise.js');
+  assert.equal(verseRef('벧전 1:8-9 예수를 너희가 보지 못하였으나'), '벧전 1:8-9');
+  assert.equal(verseRef('시편 23:1'), '시편 23:1');
+  assert.equal(verseRef('요한복음 3:16 하나님이 세상을'), '요한복음 3:16');
+  assert.equal(verseRef('요일 1:7, 9 빛 가운데'), '요일 1:7, 9');
+  assert.equal(verseRef('고린도후서 5장 17절 그런즉'), '고린도후서 5장 17절');
+  assert.equal(verseRef('주기도문'), '주기도문');
+});
