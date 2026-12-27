@@ -731,6 +731,51 @@ await check('일정 분류: 예전 총회·집회 → 총회 / 집회(대구교�
   await p.context().close();
 });
 
+await check('주중 고정 일정: 이 날만 수정·쉼·원래대로, 매주 바꾸기', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/schedule');
+  const wed = await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + ((3 - d.getDay() + 7) % 7 || 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  await p.evaluate((w) => { const [y, m] = w.split('-').map(Number); return w; }, wed);
+  const goDay = async () => { await p.goto(p.url().replace(/#.*/, '#/schedule')); await p.waitForTimeout(150);
+    for (let i = 0; i < 2 && !(await p.locator(`.cal [data-date="${wed}"]`).count()); i++) { await p.click('[data-act="schedMonth"][data-d="1"]'); await p.waitForTimeout(100); }
+    await p.click(`.cal [data-date="${wed}"]`); await p.waitForTimeout(100); };
+  await goDay();
+  await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
+  assert(await p.inputValue('.sheet select[name="scope"]') === '이 날만', '기본 범위가 이 날만이 아님');
+  await p.fill('.sheet input[name="time"]', '19:30');
+  await p.fill('.sheet input[name="note"]', '가상 메모');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  const ex = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weeklyEx')?.value);
+  assert(ex && ex[`${wed}|수요말씀`]?.time === '19:30', JSON.stringify(ex));
+  assert(!(await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weekly'))), '매주 설정이 바뀌면 안 됨');
+  await goDay();
+  assert(await visible(p, '.card >> text=가상 메모'), '이 날 변경 안 보임');
+  // 쉼
+  await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
+  await p.selectOption('.sheet select[name="off"]', { index: 1 });
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  await goDay();
+  assert(await visible(p, '.card >> text=쉼 · 수요말씀'), '쉼 표시 없음');
+  // 원래대로
+  await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
+  await p.click('.sheet [data-del]');
+  await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  const ex2 = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weeklyEx')?.value);
+  assert(!ex2[`${wed}|수요말씀`], '원래대로 안 됨');
+  // 매주 바꾸기
+  await goDay();
+  await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
+  await p.selectOption('.sheet select[name="scope"]', { index: 1 });
+  await p.fill('.sheet input[name="time"]', '19:10');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  const wk = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weekly')?.value);
+  assert(wk?.find((w) => w.title === '수요말씀')?.time === '19:10', JSON.stringify(wk));
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

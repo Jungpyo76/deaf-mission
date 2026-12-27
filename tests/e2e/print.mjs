@@ -27,7 +27,13 @@ const PRINT_W = 703;
 const JOBS = [
   ['roles', null], ['zones', null], ['sunday', null], ['transport', null],
   ['schedule-month', async (p) => { await p.goto(base + '#/schedule'); await p.waitForTimeout(300); await p.click('[data-act="schedView"][data-v="month"]').catch(() => {}); }],
-  ['schedule-year', async (p) => { await p.goto(base + '#/schedule'); await p.waitForTimeout(300); await p.click('[data-act="schedView"][data-v="year"]'); }],
+  ['schedule-year', async (p) => {
+    // 일정이 가장 많은 해(2027 연간 일정)를 불러와 한 장에 들어가는지 확인
+    await p.goto(base + '#/settings'); await p.waitForTimeout(300);
+    await p.click('[data-act="importPreset"]'); await p.click('.ask-box [data-yes]'); await p.waitForTimeout(1500);
+    await p.goto(base + '#/schedule'); await p.waitForTimeout(300); await p.click('[data-act="schedView"][data-v="year"]');
+    for (let i = 0; i < 3 && !(await p.locator('text=2027년 연간 일정').count()); i++) { await p.click('[data-act="schedYear"][data-d="1"]'); await p.waitForTimeout(200); }
+  }, 1],
   ['minute', async (p) => { await p.goto(base + '#/minutes'); await p.waitForTimeout(300); const h = await p.getAttribute('a[href^="#/minute/"]', 'href'); await p.goto(base + h); }],
 ];
 const browser = await chromium.launch();
@@ -38,7 +44,7 @@ await p.waitForTimeout(300);
 await p.click('[data-act="sampleData"]').catch(() => {});
 await p.waitForTimeout(800);
 let bad = 0;
-for (const [name, go] of JOBS) {
+for (const [name, go, maxPages] of JOBS) {
   if (go) await go(p); else await p.goto(base + '#/' + name);
   await p.waitForTimeout(500);
   await p.emulateMedia({ media: 'print' });
@@ -53,7 +59,11 @@ for (const [name, go] of JOBS) {
   const ok = !r.ctrls.length && r.over <= 0 && r.text > 20;
   if (!ok) bad++;
   console.log(`${ok ? '✓' : '✗'} ${name}: 글자 ${r.text}자${r.ctrls.length ? ` · 인쇄에 보이는 조작 요소 ${r.ctrls.join(', ')}` : ''}${r.over > 0 ? ` · 가로 넘침 ${r.over}px (${r.cut.join(', ')})` : ''}`);
-  if (OUT) await p.pdf({ path: path.join(OUT, `${name}.pdf`), format: 'A4', margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' }, printBackground: true });
+  if (OUT || maxPages) {
+    const pdf = await p.pdf({ ...(OUT ? { path: path.join(OUT, `${name}.pdf`) } : {}), format: 'A4', margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' }, printBackground: true });
+    const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+    if (maxPages && pages > maxPages) { bad++; console.log(`✗ ${name}: ${pages}쪽 (최대 ${maxPages}쪽)`); } else if (maxPages) console.log(`  ${name}: ${pages}쪽`);
+  }
   await p.emulateMedia({ media: 'screen' });
 }
 await browser.close(); srv.close();

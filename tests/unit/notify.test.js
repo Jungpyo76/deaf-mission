@@ -34,6 +34,14 @@ test('예전 총회·집회 분류: 알림에서 총회 / 집회(대구교회)�
   assert.ok(cats.includes('집회(대구교회)') && cats.includes('총회') && !cats.includes('총회·집회'));
 });
 
+test('주중 고정 일정 날짜별 변경: 이 날만 시간·이름 변경, 쉼은 알림에서 빠짐', () => {
+  const ex = { '2027-01-06|수요말씀': { title: '수요말씀(소예배실)', time: '19:30' }, '2027-01-07|봉사자 교제': { off: true } };
+  const sc = makeSchedule({ config: [{ key: 'weeklyEx', value: ex }] });
+  assert.deepEqual(titles(sc.itemsOn('2027-01-06')), ['19:30 수요말씀(소예배실)']);
+  assert.deepEqual(titles(sc.itemsOn('2027-01-07')), []);
+  assert.deepEqual(titles(sc.itemsOn('2027-01-13')), ['19:00 수요말씀']);
+});
+
 test('T10: 특별 일정 주일, 예전 교제 이름, 수어교육 취소 회기 제외', () => {
   const sc = makeSchedule({
     sundays: [{ id: '2027-01-10', off: true, note: '연합' }, { id: '2027-01-24', fellowship: '회별교제 후 팀별교제' }],
