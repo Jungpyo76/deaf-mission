@@ -633,6 +633,15 @@ a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
 @media print { .sheet .form-actions { position: static; } }
 
 /* 구역편성: 구역별 봉사자 */
-.zvol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--bd); }
-.zvol .zh { margin-right: 4px; }
 .vcell span.warn-t { color: var(--warn); }
+
+.zh.club-vol { background: #ede7f6; color: #6b4fa0; }
+.zn .zpos { font-size: .78rem; color: var(--mu); }
+/* 구역편성 인쇄: 구역 표에 봉사자 칸, 아래 목록은 구역 미배정 봉사자만 (한 장에) */
+@media print {
+  body[data-page=zones] .vols.all-zoned { display: none !important; }
+  body[data-page=zones] .vols .vcell.zoned { display: none !important; }
+  body[data-page=zones] .vols h2 .muted { display: none; }
+  body[data-page=zones] .vols h2::after { content: ' — 구역 미배정'; font-size: .85em; color: #555; }
+  body[data-page=zones] .card { padding: 8px 10px; margin-bottom: 6px; }
+}
