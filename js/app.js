@@ -675,20 +675,21 @@ function viewZones() {
       return `<section class="card zone">
         <div class="card-head"><h2>${esc(z)} <span class="muted small">${zm.length}명${zv.length ? ` · 봉사자 ${zv.length}명` : ''}</span></h2></div>
         <div class="small">구역장 <b>${esc(lead(zm, '구역장') || '-')}</b> · 조장 <b>${esc(lead(zm, '조장') || '-')}</b></div>
-        <div class="zgrid" style="grid-template-columns:repeat(${cl.length},1fr)">
+        <div class="zgrid" style="grid-template-columns:repeat(${cl.length + (zv.length ? 1 : 0)},1fr)">
           ${cl.map((c) => {
             const ms = inClub(zm, c).sort(byName);
             return `<div class="zcol"><div class="zh club-${c}">${c} <span>${ms.length}</span></div>
               ${ms.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}</a>`).join('') || '<span class="muted small zn">-</span>'}</div>`;
           }).join('')}
+          ${zv.length ? `<div class="zcol zvcol"><div class="zh club-vol">봉사자 <span>${zv.length}</span></div>
+            ${zv.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}${m.position ? `<span class="zpos"> ${esc(m.position)}</span>` : ''}</a>`).join('')}</div>` : ''}
         </div>
-        ${zv.length ? `<div class="zvol"><span class="zh">🤝 봉사자 ${zv.length}</span>${zv.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}${m.position ? `<span class="muted tiny-t"> ${esc(m.position)}</span>` : ''}</a>`).join('')}</div>` : ''}
       </section>`;
     }).join('') || empty('성도를 등록하면 구역편성이 나옵니다')}
-    ${vols.length ? `<section class="card wide">
+    ${vols.length ? `<section class="card wide vols ${noZoneVols.length ? '' : 'all-zoned'}">
       <div class="card-head"><h2>농선부 봉사자 (청인) <span class="muted small">${vols.length}명</span></h2></div>
       <div class="vgrid">${vols.sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b)).map((m) => `
-        <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}<span class="${m.group ? '' : 'warn-t'}">${m.group ? esc(m.group) : '구역 미배정'}</span></a>`).join('')}</div>
+        <a href="#/member/${m.id}" class="vcell ${m.group ? 'zoned' : ''}"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}<span class="${m.group ? '' : 'warn-t'}">${m.group ? esc(m.group) : '구역 미배정'}</span></a>`).join('')}</div>
       <p class="small muted">통역 ${vols.filter((m) => (m.position || '').includes('통역')).length}명${noZoneVols.length ? ` · 구역 미배정 ${noZoneVols.length}명 (성도 정보 → 구역에서 편성)` : ''}</p>
     </section>` : ''}
     <p class="muted small center">구역·회·직분(구역장, 조장)은 성도 정보에서 바꿉니다.</p>`;

@@ -809,10 +809,14 @@ await check('구역편성: 봉사자도 구역에 편성되어 구역 카드·�
     f.data.members.push({ id: 'v2', name: '가상봉사자둘', kind: '봉사자', status: '출석' }); f.emit('members'); });
   await p.waitForTimeout(200);
   const card = p.locator('section.zone', { hasText: '가상1구역' });
-  assert(await card.locator('.zvol >> text=가상봉사자').count() === 1, '구역 카드에 봉사자 없음');
+  assert(await card.locator('.zvcol >> text=가상봉사자').count() === 1, '구역 카드에 봉사자 칸 없음');
   assert((await card.locator('h2').innerText()).includes('봉사자 1명'), '봉사자 수 없음');
   assert(await visible(p, '.zt >> text=봉사자'), '합계 표에 봉사자 줄 없음');
   assert(await visible(p, '.vcell:has-text("가상봉사자둘") >> text=구역 미배정'), '미배정 표시 없음');
+  await p.emulateMedia({ media: 'print' });
+  const pr = await p.evaluate(() => ({ col: [...document.querySelectorAll('.zvcol')].some((e) => e.offsetParent), zoned: [...document.querySelectorAll('.vols .vcell.zoned')].filter((e) => getComputedStyle(e).display !== 'none').length, un: [...document.querySelectorAll('.vols .vcell:not(.zoned)')].filter((e) => getComputedStyle(e).display !== 'none').length }));
+  assert(pr.col && pr.zoned === 0 && pr.un === 1, `인쇄: ${JSON.stringify(pr)}`);
+  await p.emulateMedia({ media: 'screen' });
   await p.context().close();
 });
 
