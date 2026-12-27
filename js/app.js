@@ -2633,7 +2633,7 @@ function viewSettings() {
       <h2>장기결석 기준</h2>
       <p class="small">상태가 '출석'·'새가족'인 성도가 <b>주일 말씀에 ${absenceWeeks() ? `${absenceWeeks()}주` : '-'} 연속 결석</b>하면 성도 정보에 '장기결석 · 자동'으로 표시합니다. 출석을 부르지 않은 주일은 세지 않고, 다시 출석하면 자동으로 풀립니다. 저장된 상태는 바꾸지 않습니다.</p>
       <div class="seg" role="group" aria-label="장기결석 기준">
-        ${[0, 3, 4, 6, 8, 12].map((w) => `<button type="button" class="${absenceWeeks() === w ? 'on' : ''}" data-act="absenceWeeks" data-v="${w}" aria-pressed="${absenceWeeks() === w}">${w ? `${w}주` : '끄기'}</button>`).join('')}
+        ${[0, 2, 3, 4, 6, 8, 12].map((w) => `<button type="button" class="${absenceWeeks() === w ? 'on' : ''}" data-act="absenceWeeks" data-v="${w}" aria-pressed="${absenceWeeks() === w}">${w ? `${w}주` : '끄기'}</button>`).join('')}
       </div>
     </section>
 

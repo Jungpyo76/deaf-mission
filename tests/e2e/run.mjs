@@ -836,6 +836,9 @@ await check('장기결석 자동: 주일 4주 연속 결석이면 표시(저장 
   assert(await visible(p, 'text=4주 연속 결석'), '상세 안내 없음');
   // 기준 6주로
   await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.click('[data-act="absenceWeeks"][data-v="2"]');
+  await p.waitForTimeout(200);
+  assert((await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'absence')?.value?.weeks)) === 2, '2주 저장 안 됨');
   await p.click('[data-act="absenceWeeks"][data-v="6"]');
   await p.waitForTimeout(200);
   assert((await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'absence')?.value?.weeks)) === 6, '기준 저장 안 됨');
