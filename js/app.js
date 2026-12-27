@@ -738,6 +738,7 @@ const MEMBER_FIELDS = () => [
   { name: 'serves', label: '맡는 봉사 분야 (봉사자)', type: 'checks', options: serveAreas(), help: '역할표·주일 순서·수송에서 사람을 고를 때 이 분야 사람이 ★로 먼저 나옵니다.' },
   { name: 'team', label: '팀 (팀별교제)', placeholder: '예: 1팀' },
   { name: 'gender', label: '성별', type: 'select', options: ['', '남', '여'] },
+  { name: 'salvation', label: '구원일', type: 'date' },
   { name: 'birth', label: '생년월일', type: 'date' },
   { name: 'phone', label: '연락처 (문자·영상통화)', type: 'tel', placeholder: '010-0000-0000' },
   { name: 'comm', label: '의사소통 방법', type: 'checks', options: COMM },
@@ -746,17 +747,18 @@ const MEMBER_FIELDS = () => [
   { name: 'dropoff', label: '🌇 수송 내리는 곳 (오후)', type: 'select', options: ['', ...(transportCfg().dropoff || []).map((p) => p.name)] },
   { name: 'address', label: '주소' },
   { name: 'registered', label: '등록일', type: 'date' },
-  { name: 'salvation', label: '구원', placeholder: '예: 2015년 여름 수양회 / 2015-08-01' },
   { name: 'note', label: '메모', type: 'textarea' },
 ];
 
 function memberForm(m) {
+  const oldSalv = m?.salvation && !/^\d{4}-\d{2}-\d{2}$/.test(m.salvation) ? m.salvation : '';
   openForm({
     title: m ? '성도 정보 수정' : '성도 추가',
-    fields: MEMBER_FIELDS(),
+    fields: MEMBER_FIELDS().map((f) => (f.name === 'salvation' && oldSalv ? { ...f, label: `구원일 (기존 기록: ${oldSalv})` } : f)),
     values: m || { registered: today() },
     onSubmit: async (d) => {
       if (d.kind !== '봉사자') delete d.serves; // 농인은 이 칸을 쓰지 않음(기존 값 유지)
+      if (oldSalv && !d.salvation) delete d.salvation; // 날짜가 아닌 예전 기록은 날짜를 넣을 때까지 그대로 둠
       if (m) await db.update('members', m.id, d);
       else {
         const id = await db.add('members', d);
@@ -813,7 +815,7 @@ function viewMember(id) {
       </div>` : ''}
       ${(m.comm || []).length ? `<div class="chips">${m.comm.map((c) => chip(c)).join('')}</div>` : ''}
       ${!isDeaf(m) && servesOf(m).length ? `<div class="kv"><span>맡는 봉사 분야</span><b>${servesOf(m).map((x) => chip(x, 'role')).join(' ')}</b></div>` : ''}
-      ${row('연락처', m.phone)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}${row('구원', m.salvation)}
+      ${row('연락처', m.phone)}${row('구원일', m.salvation)}${row('생년월일', m.birth)}${row('가족·보호자', m.family)}${row('수송 타는 곳', m.pickup)}${row('수송 내리는 곳', m.dropoff)}${row('주소', m.address)}${row('등록일', m.registered)}
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
     </section>
 

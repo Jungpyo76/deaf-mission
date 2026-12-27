@@ -855,14 +855,27 @@ await check('성도 출석: 출석/전체 = 올해 지난 주일 수 기준, 예
   await p.context().close();
 });
 
-await check('성도 정보: 구원 항목 입력 → 상세에 표시', async () => {
+await check('성도 정보: 구원일 날짜 입력(생년월일 앞), 예전 글자 기록은 날짜를 넣기 전까지 유지', async () => {
   const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/member/m1');
   await p.click('[data-act="editMember"]');
-  await p.fill('.sheet input[name="salvation"]', '가상 수양회');
+  const order = await p.$$eval('.sheet [name]', (els) => els.map((e) => e.name));
+  assert(order.indexOf('salvation') === order.indexOf('birth') - 1, `순서: ${order.join(',')}`);
+  assert(await p.getAttribute('.sheet input[name="salvation"]', 'type') === 'date', '날짜 칸 아님');
+  await p.fill('.sheet input[name="salvation"]', '2015-08-01');
   await p.click('.sheet button[type="submit"]');
   await p.waitForTimeout(300);
-  assert(await visible(p, '.profile .kv:has-text("구원") >> text=가상 수양회'), '상세에 구원 안 보임');
-  assert(await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'm1').salvation) === '가상 수양회', '저장 안 됨');
+  assert(await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'm1').salvation) === '2015-08-01', '저장 안 됨');
+  const kv = await p.$$eval('.profile .kv', (ks) => ks.map((k) => k.innerText.replace(/\s+/g, ' ')));
+  const iS = kv.findIndex((t) => t.startsWith('구원일')); const iB = kv.findIndex((t) => t.startsWith('생년월일'));
+  assert(iS >= 0 && (iB < 0 || iS < iB), `상세 순서: ${kv.join(' | ')}`);
+  // 예전 글자 기록
+  await seed(p, () => { const f = window.__fake; f.data.members.find((m) => m.id === 'm2').salvation = '가상 수양회'; f.emit('members'); });
+  await p.goto(p.url().replace(/#.*/, '#/member/m2'));
+  await p.click('[data-act="editMember"]');
+  assert(await visible(p, '.sheet >> text=기존 기록: 가상 수양회'), '기존 기록 안내 없음');
+  await p.click('.sheet button[type="submit"]');
+  await p.waitForTimeout(300);
+  assert(await p.evaluate(() => window.__fake.data.members.find((m) => m.id === 'm2').salvation) === '가상 수양회', '예전 기록이 지워짐');
   await p.context().close();
 });
 
