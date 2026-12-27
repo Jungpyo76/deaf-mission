@@ -5,6 +5,7 @@ import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, l
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
+import { PRAISE_KINDS, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
   esc, today, fmt, fmtLong, parse, addDays, lastSunday, nextSunday, byDate, byName,
@@ -23,10 +24,10 @@ const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육',
 const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
 const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
-const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
+const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config', 'library'];
 
 /* ================= 상태 ================= */
-const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], allowed: [] };
+const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], library: [], allowed: [] };
 let user = null;
 /** 서버에서 받은 그대로(삭제 표시 포함) — 백업용 */
 const RAW = {};
@@ -50,6 +51,7 @@ const ui = {
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일 말씀' },
   home: { next: false },
+  praise: { kind: '찬송', q: '' },
 };
 
 function loadCats() {
@@ -247,13 +249,14 @@ const VIEWS = {
   sunday: ['주일 순서', viewSunday],
   roles: ['역할표', viewRoles],
   transport: ['수송', viewTransport],
+  praise: ['찬송·암송', viewPraise],
   settings: ['설정', viewSettings],
   notify: ['알림', viewNotify],
   minutes: ['회의록', viewMinutes],
   minute: ['회의록', viewMinute],
   photos: ['사진 넣기', viewPhotos],
 };
-const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday', praise: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -294,7 +297,7 @@ const ACT_PERM = {
   addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
   attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
   addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
-  bulkCancel: 'schedule.write', bulkSave: 'members.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write',
   addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
   editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
   addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
@@ -327,6 +330,7 @@ function afterRender(page) {
   applyPerms();
   if (page === 'schedule') fitCats();
   if (page === 'members') applyMemberFilter();
+  if (page === 'praise') applyPraiseFilter();
   if (page === 'notify') { markNotifySeen(); loadDevId(); } else updateBell();
 }
 
@@ -532,7 +536,7 @@ function myWork() {
   if (!m) return null;
   const t = today();
   const until = addDays(t, 28);
-  const roles = S.roles.filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
+  const roles = rolesView().filter((r) => r.date >= t && r.date <= until && isMine(splitNames(r.person), r.personIds, m))
     .sort(byDate).map((r) => ({ date: r.date, text: `${r.role}${r.note ? ` · ${r.note}` : ''}`, link: '#/roles' }));
   const drives = [0, 7, 14, 21].map((n) => addDays(nextSunday(), n)).flatMap((date) => ['pickup', 'dropoff'].flatMap((kind) =>
     (transportCfg()[kind] || []).filter((pt) => { if (skipped(date, kind, pt)) return false; const d = driverFor(date, kind, pt); return isMine(d.names, d.ids, m); })
@@ -1124,6 +1128,26 @@ const AVOID = '대전도집회 기간 건너뛰기';
 
 const courseStatus = (s) => s.status || (s.done ? '완료' : '예정');
 const revivalOn = (day) => S.events.some((e) => /대전도집회/.test(e.title || '') && onDay(e, day));
+/* 월별 암송 담당 (config 'reciteRotation': { 'YYYY-MM': { person, ids } }) — 그 달 주일에 암송 배정이 없으면 기본값으로 */
+const RECITE = '암송';
+const rotation = () => S.config.find((x) => x.key === 'reciteRotation')?.value || {};
+let rolesCache = null;
+/** 역할표 + 월별 암송 기본값(가상, 저장 안 됨). 실제 배정이 있으면 그것이 우선 */
+function rolesView() {
+  if (rolesCache && rolesCache.src === S.roles && rolesCache.cfg === S.config && rolesCache.ev === S.events) return rolesCache.list;
+  const rot = rotation();
+  const virt = [];
+  for (const [ym, r] of Object.entries(rot)) {
+    if (!r?.person || !/^\d{4}-\d{2}$/.test(ym)) continue;
+    for (const date of sundaysOfMonth(Number(ym.slice(0, 4)), Number(ym.slice(5)))) {
+      if (revivalOn(date) || S.roles.some((x) => x.date === date && x.role === RECITE)) continue;
+      virt.push({ id: `rot-${date}`, date, role: RECITE, person: r.person, personIds: r.ids || [], virtual: true });
+    }
+  }
+  const list = virt.length ? [...S.roles, ...virt] : S.roles;
+  rolesCache = { src: S.roles, cfg: S.config, ev: S.events, list };
+  return list;
+}
 
 function parseSkip(text, year) {
   return new Set(String(text || '').split(/[,\s]+/).filter(Boolean).map((t) => {
@@ -1381,7 +1405,7 @@ function monthView() {
     const all = dayEvents(day);
     const isReg = (e) => e.virtual === 'weekly' || e.virtual === 'sunday';
     const evs = [...all.filter((e) => !isReg(e)), ...all.filter(isReg)]; // 칸에는 특별 일정을 먼저
-    const hasRole = S.roles.some((r) => r.date === day);
+    const hasRole = rolesView().some((r) => r.date === day);
     const dow = (lead + d - 1) % 7;
     cells.push(`<button class="cell ${day === t ? 'today' : ''} ${day === sel ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" data-act="pickDay" data-date="${day}">
       <span class="dn">${d}</span>
@@ -1392,7 +1416,7 @@ function monthView() {
     </button>`);
   }
   const selEvents = dayEvents(sel);
-  const selRoles = S.roles.filter((r) => r.date === sel);
+  const selRoles = rolesView().filter((r) => r.date === sel);
   const inMonth = [...schedEvents().filter((e) => (e.date || '').slice(0, 7) === `${y}-${pad(m)}` || (e.endDate || '').slice(0, 7) === `${y}-${pad(m)}`),
     ...(catOn(REG) ? sundaysOfMonth(y, m).flatMap(sundayDigest) : [])].sort(byDate);
   return `
@@ -1506,9 +1530,9 @@ function sundayPlan(date) {
 const birthdaysIn = (month) => S.members
   .filter((m) => m.birth && m.status !== '이사·전출' && parse(m.birth).getMonth() + 1 === month)
   .sort((a, b) => parse(a.birth).getDate() - parse(b.birth).getDate());
-const personsFor = (date, role) => S.roles.filter((r) => r.date === date && r.role === role).flatMap((r) => shown(r.person, r.personIds)).join(', ');
+const personsFor = (date, role) => rolesView().filter((r) => r.date === date && r.role === role).flatMap((r) => shown(r.person, r.personIds)).join(', ');
 /** 그날 역할 배정 (겸임 점검용) */
-const roleEntries = (date) => S.roles.filter((r) => r.date === date).map((r) => ({ id: r.id, role: r.role, names: shown(r.person, r.personIds), ids: r.personIds || [] }));
+const roleEntries = (date) => rolesView().filter((r) => r.date === date).map((r) => ({ id: r.id, role: r.role, names: shown(r.person, r.personIds), ids: r.personIds || [] }));
 
 function sundayCard(date, compact = false) {
   const T = tpl();
@@ -1533,7 +1557,8 @@ function sundayCard(date, compact = false) {
           ${T.worshipOrder.map((o) => {
             const who = personsFor(date, o);
             const d = p.details[o];
-            return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}</span></li>`;
+            const vid = d && PRAISE_KINDS.includes(o) ? safeUrl(matchItem(o, d, S.library)?.video) : '';
+            return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}${vid ? ` <a class="vlink small" href="${esc(vid)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''}</span></li>`;
           }).join('')}
           ${p.extras.length || p.extraNote ? `<li class="extra"><span class="ol">추가</span><span class="grow">${p.extras.map((x) => chip(x, 'ex')).join(' ')}
             ${bdays.length ? `<div class="small">🎂 ${bdays.map((m) => `${esc(m.name)}(${parse(m.birth).getDate()}일)`).join(', ')}</div>` : ''}
@@ -1563,6 +1588,7 @@ function sundaySubTabs(on) {
     <a href="#/sunday" class="${on === 'sunday' ? 'on' : ''}">주일 순서</a>
     <a href="#/roles" class="${on === 'roles' ? 'on' : ''}">역할표</a>
     <a href="#/transport" class="${on === 'transport' ? 'on' : ''}">수송</a>
+    <a href="#/praise" class="${on === 'praise' ? 'on' : ''}">찬송·암송</a>
   </div>`;
 }
 
@@ -1590,6 +1616,131 @@ function viewSunday() {
     <p class="muted small center">'기본값'은 고정 일정에서 자동으로 채운 순서입니다. 편집해서 저장하면 확정됩니다.</p>`;
 }
 
+/* ================= 찬송·암송 ================= */
+const libraryOf = (kind) => S.library.filter((x) => x.kind === kind && !x.deleted)
+  .sort((a, b) => (kind === '찬송' ? (Number(a.no) || 9999) - (Number(b.no) || 9999) : (a.ref || '').localeCompare(b.ref || '', 'ko')) || (a.title || '').localeCompare(b.title || '', 'ko'));
+
+function viewPraise() {
+  const kind = ui.praise.kind;
+  const y = new Date().getFullYear();
+  const usage = usageList(S.sundays, rolesView(), S.library).filter((u) => u.kind === kind);
+  const st = usageStats(usage, y);
+  const list = libraryOf(kind);
+  const recent = usage.slice(0, 30);
+  const orphans = [...new Map(usage.filter((u) => !u.item).map((u) => [u.text.trim(), u])).values()];
+  const vbtn = (it) => { const v = safeUrl(it.video); return v ? `<a class="ghost small vlink" href="${esc(v)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''; };
+  return `
+    ${sundaySubTabs('praise')}
+    <div class="seg" role="group" aria-label="찬송·암송">
+      ${PRAISE_KINDS.map((k) => `<button type="button" class="${k === kind ? 'on' : ''}" data-act="praiseKind" data-v="${k}" aria-pressed="${k === kind}">${k === '찬송' ? '🎵 찬송' : '📖 암송'}</button>`).join('')}
+    </div>
+    ${kind === RECITE ? rotationCard() : ''}
+    <section class="card wide">
+      <div class="card-head"><h2>${kind} 목록 <span class="muted small">${list.length}</span></h2></div>
+      ${list.length ? `<div class="searchbar"><input type="search" id="praiseSearch" placeholder="${kind === '찬송' ? '번호·제목' : '장절·본문'} 찾기" value="${esc(ui.praise.q)}" aria-label="${kind} 찾기"></div>
+      <ul class="list" id="praiseList">${list.map((it) => {
+        const u = st[it.id];
+        return `<li class="row tap praise-item" data-act="editLibrary" data-id="${it.id}" data-search="${esc(`${itemText(it)} ${it.note || ''}`.toLowerCase())}">
+          <div class="grow"><b>${esc(itemLabel(it))}</b>
+            <div class="small muted">${u ? `최근 ${fmt(u.last)} · ${y}년 ${u.year}회 · 모두 ${u.count}회` : '아직 기록 없음'}${it.note ? ` · ${esc(it.note)}` : ''}</div></div>
+          ${vbtn(it)}
+        </li>`;
+      }).join('')}</ul><p class="muted small center" id="praiseNoMatch" hidden>찾는 ${kind}이(가) 없습니다</p>`
+        : empty(`${kind} 목록이 비어 있습니다. ＋로 추가하세요.`)}
+    </section>
+    <section class="card">
+      <h2>최근 주일 ${kind} 기록</h2>
+      ${recent.length ? `<ul class="list">${recent.map((u) => `<li class="row">
+        <div class="date-badge">${fmt(u.date)}</div>
+        <div class="grow"><div>${esc(u.text)}${u.item ? '' : ' <span class="chip tiny">목록에 없음</span>'}</div>${u.who ? `<div class="small muted">${esc(u.who)}</div>` : ''}</div>
+        ${u.item ? vbtn(u.item) : ''}
+      </li>`).join('')}</ul>` : empty('주일 순서에 저장된 기록이 없습니다')}
+      <p class="muted small">주일 → 주일 순서 → 편집의 '${kind} 내용'에 적은 것이 여기에 모입니다.</p>
+    </section>
+    ${orphans.length ? `<section class="card">
+      <h2>목록에 없는 기록 <span class="muted small">${orphans.length}</span></h2>
+      <p class="small muted">누르면 목록에 추가합니다. 번호${kind === '암송' ? '(장절)' : ''}를 맞춰 두면 기록이 자동으로 연결됩니다.</p>
+      <div class="chips">${orphans.slice(0, 20).map((u) => `<button type="button" class="ghost small" data-act="addFromUsage" data-text="${esc(u.text)}">＋ ${esc(u.text)}</button>`).join('')}</div>
+    </section>` : ''}
+    ${fab('addLibrary', `${kind} 추가`)}`;
+}
+
+function rotationCard() {
+  const y = Number(nextSunday().slice(0, 4));
+  const rot = rotation();
+  const cur = nextSunday().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
+  const any = months.some((k) => rot[k]?.person);
+  return `<section class="card wide">
+    <div class="card-head"><h2>${y}년 월별 암송 담당</h2><button class="ghost small" data-act="editRotation" data-y="${y}">수정</button></div>
+    ${any ? `<ol class="rot">${months.filter((k) => rot[k]?.person).map((k) => `<li class="${k === cur ? 'on' : ''}"><span class="rm">${Number(k.slice(5))}월</span><b>${esc(displayNames(splitNames(rot[k].person), rot[k].ids, allMembers()).join(', '))}</b>${k === cur ? ' <span class="chip tiny">이번 주일</span>' : ''}</li>`).join('')}</ol>
+      <p class="muted small">그 달 주일에 암송 배정이 없으면 역할표·주일 순서에 이 사람이 '월별 순서'로 나옵니다. 역할표에서 칸을 눌러 바꾸면 그 주만 바뀝니다. 대전도집회 주일은 제외합니다.</p>`
+      : empty('월별 암송 담당이 없습니다. 수정을 눌러 달마다 담당자를 적으세요.')}
+  </section>`;
+}
+
+function rotationForm(y) {
+  const rot = rotation();
+  const names = peopleFor(RECITE);
+  const fields = [{ name: 'year', label: '연도', type: 'select', options: [String(y - 1), String(y), String(y + 1)] }];
+  for (let i = 1; i <= 12; i++) fields.push({ name: `m${i}`, label: `${i}월`, type: 'datalist', options: names, placeholder: '암송 담당 (비우면 없음)' });
+  const fill = (yy) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => { const r = rot[`${yy}-${pad(i + 1)}`]; return [`m${i + 1}`, r ? toInput(splitNames(r.person), r.ids) : '']; }));
+  openForm({
+    title: '월별 암송 담당',
+    fields,
+    values: { year: String(y), ...fill(y) },
+    onSubmit: async (d) => {
+      const yy = d.year;
+      const next = Object.fromEntries(Object.entries(rotation()).filter(([k]) => !k.startsWith(`${yy}-`)));
+      const amb = [];
+      for (let i = 1; i <= 12; i++) {
+        if (!d[`m${i}`]) continue;
+        const rm = resolveMany(d[`m${i}`], S.members);
+        amb.push(...rm.ambiguous);
+        next[`${yy}-${pad(i)}`] = { person: rm.names.join(', '), ids: rm.ids };
+      }
+      await confirmPeople({ ambiguous: [...new Set(amb)] });
+      return db.set('config', 'reciteRotation', { key: 'reciteRotation', value: next });
+    },
+  });
+  // 연도를 바꾸면 그 해 값으로 채움
+  $modal.querySelector('#f_year')?.addEventListener('change', (e) => {
+    const v = fill(e.target.value);
+    for (const [k, val] of Object.entries(v)) { const el = $modal.querySelector(`[name="${k}"]`); if (el) el.value = val; }
+  });
+}
+
+function applyPraiseFilter() {
+  const q = ui.praise.q.trim().toLowerCase();
+  let n = 0;
+  document.querySelectorAll('.praise-item').forEach((li) => { li.hidden = !!q && !li.dataset.search.includes(q); if (!li.hidden) n++; });
+  const nm = document.getElementById('praiseNoMatch');
+  if (nm) nm.hidden = n > 0;
+}
+
+function libraryForm(it, preset = {}) {
+  const kind = it?.kind || preset.kind || ui.praise.kind;
+  const hymn = kind === '찬송';
+  openForm({
+    title: `${kind} ${it ? '수정' : '추가'}`,
+    fields: [
+      hymn ? { name: 'no', label: '찬송가 번호', type: 'number', placeholder: '예: 288' } : { name: 'ref', label: '장절', required: true, placeholder: '예: 시편 23:1' },
+      { name: 'title', label: hymn ? '제목' : '첫 구절·제목', required: hymn, placeholder: hymn ? '예: 예수를 나의 구주 삼고' : '예: 여호와는 나의 목자시니' },
+      { name: 'video', label: '수어 영상 주소 (선택)', type: 'url', placeholder: 'https://…' },
+      { name: 'note', label: '메모', placeholder: hymn ? '예: 부활절, 새가족 환영' : '예: 1월 암송' },
+    ],
+    values: it || preset,
+    onSubmit: async (d) => {
+      if (d.video && !safeUrl(d.video)) { toast('영상 주소는 https:// 로 시작해야 합니다'); throw cancelled(); }
+      const data = { kind, title: d.title, video: safeUrl(d.video), note: d.note, ...(hymn ? { no: d.no ? String(Number(d.no)) : '' } : { ref: d.ref }) };
+      const dup = libraryOf(kind).find((x) => x.id !== it?.id && (hymn ? data.no && x.no === data.no : x.ref && x.ref.replace(/\s/g, '') === data.ref.replace(/\s/g, '')));
+      if (dup && !await ask(`이미 목록에 있습니다: ${itemLabel(dup)}\n그래도 저장할까요?`, '저장')) throw cancelled();
+      return it ? db.update('library', it.id, data) : db.add('library', data);
+    },
+    onDelete: it ? () => db.remove('library', it.id) : null,
+  });
+}
+
 const DETAIL_HINT = { 찬송: '곡명·장', 암송: '본문 (예: 시편 23:1)', 설교: '제목·본문', 광고: '' };
 
 function sundayForm(date) {
@@ -1603,7 +1754,8 @@ function sundayForm(date) {
   ];
   order.forEach((o, i) => {
     fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: peopleFor(o, (m) => m.name), placeholder: '이름 (여러 명은 쉼표로)' });
-    fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
+    if (PRAISE_KINDS.includes(o)) fields.push({ name: `d${i}`, label: `${o} 내용 (목록에서 고르거나 직접 입력)`, type: 'datalist', options: libraryOf(o).map(itemText), placeholder: DETAIL_HINT[o] ?? '' });
+    else fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
   });
   if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: peopleFor('통역', (m) => m.name), placeholder: '통역 봉사자' });
   const extraOpts = [...new Set([...T.extraEvents, ...p.extras])];
@@ -1918,7 +2070,7 @@ function roleForm(r, preset = {}) {
 function viewRoles() {
   const { y, m } = ui.roles;
   const key = `${y}-${pad(m)}`;
-  const monthRoles = S.roles.filter((r) => (r.date || '').slice(0, 7) === key);
+  const monthRoles = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
   const dates = [...new Set([...sundaysOfMonth(y, m), ...monthRoles.map((r) => r.date)])].sort();
   const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
   const t = today();
@@ -1945,7 +2097,7 @@ function viewRoles() {
           ${types.map((rt) => {
             const rs = monthRoles.filter((r) => r.date === d && r.role === rt);
             return `<td class="tap" data-act="editRoleCell" data-date="${d}" data-role="${esc(rt)}">
-              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
+              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.virtual ? '<div class="muted tiny-t">월별 순서</div>' : ''}${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
           }).join('')}
         </tr>`).join('')}</tbody>
       </table>
@@ -2504,7 +2656,7 @@ function trashCard() {
 
 /* ---- 변경 이력 보기 (관리자) ---- */
 const AUDIT_LABEL = { create: '추가', set: '저장', update: '수정', delete: '삭제', softDelete: '휴지통으로', restore: '되살림', save: '저장', import: '가져오기', export: '내보내기' };
-const COL_LABEL = { members: '성도', attendance: '출석', visits: '심방', events: '일정', roles: '역할표', sundays: '주일', courses: '수어교육', minutes: '회의록', config: '설정', allowed: '계정', backup: '백업' };
+const COL_LABEL = { members: '성도', attendance: '출석', visits: '심방', events: '일정', roles: '역할표', sundays: '주일', courses: '수어교육', minutes: '회의록', config: '설정', library: '찬송·암송 목록', allowed: '계정', backup: '백업' };
 async function showAudit() {
   let rows;
   try { rows = await store.recentAudit(100); } catch (e) { return toast('이력을 불러오지 못했습니다'); }
@@ -2896,7 +3048,8 @@ const ACTIONS = {
   editRoleCell: (el) => {
     const { date, role } = el.dataset;
     const ex = S.roles.filter((r) => r.date === date && r.role === role);
-    roleForm(ex[0] || null, { date, role });
+    const rot = ex.length ? null : rolesView().find((r) => r.virtual && r.date === date && r.role === role);
+    roleForm(ex[0] || null, { date, role, ...(rot ? { person: toInput(splitNames(rot.person), rot.personIds) } : {}) });
   },
   rolesMonth: (el) => {
     const r = ui.roles;
@@ -2979,6 +3132,16 @@ const ACTIONS = {
   exportData,
   sampleData,
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
+  editRotation: (el) => rotationForm(Number(el.dataset.y)),
+  praiseKind: (el) => { ui.praise.kind = el.dataset.v; ui.praise.q = ''; render(); },
+  addLibrary: () => libraryForm(null),
+  editLibrary: (el) => { const it = S.library.find((x) => x.id === el.dataset.id); if (it && can(user, 'schedule.write')) libraryForm(it); },
+  addFromUsage: (el) => {
+    const t = el.dataset.text || '';
+    const kind = ui.praise.kind;
+    const no = (t.match(/(\d{1,4})\s*장/) || t.match(/^\s*(\d{1,4})(?!\d|:)/) || [])[1] || '';
+    libraryForm(null, kind === '찬송' ? { kind, no, title: t.replace(/^\s*(새찬송가\s*)?\d{1,4}\s*장?\s*/, '') } : { kind, ref: t });
+  },
 };
 
 document.addEventListener('click', (e) => {
@@ -2995,6 +3158,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'praiseSearch') { ui.praise.q = e.target.value; applyPraiseFilter(); return; }
   if (e.target.id === 'memberSearch') {
     ui.memberSearch = e.target.value;
     applyMemberFilter();

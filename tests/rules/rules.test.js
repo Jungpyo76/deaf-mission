@@ -38,6 +38,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'config', 'transport'), { key: 'transport', value: {} });
     await setDoc(doc(db, 'config', 'weekly'), { key: 'weekly', value: [] });
     await setDoc(doc(db, 'minutes', 'mn1'), { title: '가상 회의', todos: [{ text: 'a', done: false }] });
+    await setDoc(doc(db, 'library', 'h1'), { kind: '찬송', no: '288', title: '가상 곡' });
     await setDoc(doc(db, 'pushSubs', 'tokA'), { token: 'tokA', email: 'view@test.dev' });
     await setDoc(doc(db, 'notifyState', 'main'), { eve: '2027-01-01' });
   });
@@ -122,6 +123,14 @@ test('심방·기도제목(민감): 관리자·심방 담당만, 운영 담당�
     await assertFails(getDoc(doc(as(e), 'visits', 'v1')));
     await assertFails(getDocs(collection(as(e), 'visits')));
   }
+});
+test('찬송·암송 목록: 모두 열람, 쓰기는 관리자·운영만, 미인증 거부', async () => {
+  await assertSucceeds(getDoc(doc(as('view@test.dev'), 'library', 'h1')));
+  await assertFails(getDoc(doc(anon(), 'library', 'h1')));
+  await assertFails(updateDoc(doc(as('view@test.dev'), 'library', 'h1'), { title: 'x' }));
+  await assertFails(setDoc(doc(as('bus@test.dev'), 'library', 'h2'), { kind: '암송', ref: '시편 23:1' }));
+  await assertSucceeds(setDoc(doc(as('ops@test.dev'), 'library', 'h2'), { kind: '암송', ref: '시편 23:1' }));
+  await assertSucceeds(deleteDoc(doc(as('ops@test.dev'), 'library', 'h2')));
 });
 test('일정·설정: 모두 열람, 쓰기는 관리자·운영만', async () => {
   await assertSucceeds(getDoc(doc(as('view@test.dev'), 'events', 'e1')));

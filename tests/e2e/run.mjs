@@ -600,6 +600,68 @@ await check('수송: 이번 주 운행 안 함 → 운전자 미정 경고에서
   await p.context().close();
 });
 
+await check('찬송·암송: 목록 추가 → 주일 기록과 번호로 연결, 수어 영상 링크, 일반 열람은 수정 불가', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home');
+  const d = await sunOf(p);
+  await seed(p, (dd) => { const f = window.__fake; f.data.sundays.push({ id: dd, date: dd, planned: true, details: { 찬송: '288장', 암송: '시편 23:1' } }); f.emit('sundays'); }, d);
+  await p.goto(p.url().replace(/#.*/, '#/praise'));
+  await p.waitForTimeout(200);
+  assert(await visible(p, 'text=목록에 없는 기록'), '목록에 없는 기록 안내 없음');
+  await p.click('[data-act="addFromUsage"]');
+  assert(await p.inputValue('.sheet input[name="no"]') === '288', '번호 미리 채움 안 됨');
+  await p.fill('.sheet input[name="title"]', '가상 찬송');
+  await p.fill('.sheet input[name="video"]', 'javascript:alert(1)');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  assert(await p.locator('.sheet').count() === 1, '잘못된 영상 주소인데 저장됨');
+  await p.fill('.sheet input[name="video"]', 'https://example.test/v');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  const lib = await p.evaluate(() => window.__fake.data.library);
+  assert(lib.length === 1 && lib[0].no === '288' && lib[0].kind === '찬송', JSON.stringify(lib));
+  assert(await p.locator('#praiseList >> text=모두 1회').count() === 1, '사용 횟수 연결 안 됨');
+  assert(!(await visible(p, 'text=목록에 없는 기록')), '연결 후에도 목록에 없음으로 남음');
+  await p.click('[data-act="praiseKind"][data-v="암송"]');
+  assert(await visible(p, '[data-act="addFromUsage"] >> text=시편 23:1'), '암송 기록 안 보임');
+  await p.goto(p.url().replace(/#.*/, '#/sunday'));
+  await p.waitForTimeout(200);
+  assert(await p.locator('a.vlink[href="https://example.test/v"]').count() >= 1, '주일 순서에 영상 링크 없음');
+  await p.context().close();
+  const v = await open({ email: 'v@example.test', roles: ['viewer'] }, '#/praise');
+  await seed(v, () => { const f = window.__fake; f.data.library.push({ id: 'h9', kind: '찬송', no: '1', title: '가상' }); f.emit('library'); });
+  assert(await v.locator('.praise-item').count() === 1, '일반 열람에 목록 안 보임');
+  assert(await v.locator('.praise-item[data-act]').count() === 0 && await v.locator('[data-act="addLibrary"]').isHidden(), '일반 열람이 수정 가능');
+  await v.context().close();
+});
+
+await check('월별 암송 담당: 입력 → 역할표·주일 순서 기본값, 칸에서 바꾸면 그 주만', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/home');
+  const d = await sunOf(p);
+  const [yy, mm] = [d.slice(0, 4), Number(d.slice(5, 7))];
+  await p.goto(p.url().replace(/#.*/, '#/praise'));
+  await p.click('[data-act="praiseKind"][data-v="암송"]');
+  await p.click('[data-act="editRotation"]');
+  await p.selectOption('#f_year', yy);
+  await p.fill(`.sheet input[name="m${mm}"]`, '가상봉사자');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  const cfg = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'reciteRotation'));
+  assert(cfg?.value[`${yy}-${String(mm).padStart(2, '0')}`]?.ids?.[0] === 'v1', JSON.stringify(cfg));
+  assert(await p.locator('.rot li.on >> text=가상봉사자').count() === 1, '이번 달 강조 없음');
+  await p.goto(p.url().replace(/#.*/, '#/roles'));
+  await p.waitForTimeout(200);
+  const cell = p.locator(`[data-act="editRoleCell"][data-date="${d}"][data-role="암송"]`);
+  assert((await cell.innerText()).includes('가상봉사자') && (await cell.innerText()).includes('월별 순서'), '역할표 기본값 없음');
+  assert(await p.evaluate(() => window.__fake.data.roles.length) === 0, '기본값이 저장되면 안 됨');
+  await cell.click();
+  assert((await p.inputValue('.sheet input[name="person"]')).includes('가상봉사자'), '입력 칸에 기본값 없음');
+  await p.fill('.sheet input[name="person"]', '가상성도2');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  assert(!(await cell.innerText()).includes('월별 순서') && (await cell.innerText()).includes('가상성도2'), '그 주 변경 안 됨');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();
