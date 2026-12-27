@@ -652,6 +652,12 @@ await check('월별 암송: 담당·구절 저장 → 역할표·주일 순서�
   assert(st.roles.length === 1 && st.roles[0].role === '암송' && st.roles[0].personIds[0] === 'v1' && st.roles[0].fromRotation, JSON.stringify(st.roles));
   assert(st.sun?.details?.암송 === '시편 23:1-3', JSON.stringify(st.sun));
   assert(await p.locator('.rot li.on >> text=시편 23:1-3').count() === 1, '이번 달 구절 표시 없음');
+  await p.goto(p.url().replace(/#.*/, '#/sunday'));
+  await p.waitForTimeout(200);
+  const recite = (await p.$$eval('.order li', (ls) => ls.map((l) => l.innerText.replace(/\s+/g, ' ')))).filter((t) => t.startsWith('암송')).join(' | ');
+  assert(recite.includes('가상봉사자') && !recite.includes('시편'), `주일 순서 암송은 책임자만: ${recite}`);
+  await p.goto(p.url().replace(/#.*/, '#/praise'));
+  await p.click('[data-act="praiseKind"][data-v="암송"]');
   // 역할표에서 그 주만 바꾸기
   await p.goto(p.url().replace(/#.*/, '#/roles'));
   await p.waitForTimeout(200);

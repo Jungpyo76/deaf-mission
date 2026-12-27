@@ -5,7 +5,7 @@ import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, l
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
-import { PRAISE_KINDS, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
+import { PRAISE_KINDS, verseRef, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
   esc, today, fmt, fmtLong, parse, addDays, lastSunday, nextSunday, byDate, byName,
@@ -1583,7 +1583,7 @@ function sundayCard(date, compact = false) {
         <ol class="order">
           ${T.worshipOrder.map((o) => {
             const who = personsFor(date, o);
-            const d = p.details[o];
+            const d = o === RECITE ? '' : p.details[o]; // 암송은 책임자만 (구절은 찬송·암송 탭)
             const vid = d && PRAISE_KINDS.includes(o) ? safeUrl(matchItem(o, d, S.library)?.video) : '';
             return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}${vid ? ` <a class="vlink small" href="${esc(vid)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''}</span></li>`;
           }).join('')}
@@ -1668,7 +1668,7 @@ function viewPraise() {
       <ul class="list" id="praiseList">${list.map((it) => {
         const u = st[it.id];
         return `<li class="row tap praise-item" data-act="editLibrary" data-id="${it.id}" data-search="${esc(`${itemText(it)} ${it.note || ''}`.toLowerCase())}">
-          <div class="grow"><b>${esc(itemLabel(it))}</b>
+          <div class="grow"><b>${esc(kind === RECITE ? (it.ref || itemLabel(it)) : itemLabel(it))}</b>
             <div class="small muted">${u ? `최근 ${fmt(u.last)} · ${y}년 ${u.year}회 · 모두 ${u.count}회` : '아직 기록 없음'}${it.note ? ` · ${esc(it.note)}` : ''}</div></div>
           ${vbtn(it)}
         </li>`;
@@ -1679,7 +1679,7 @@ function viewPraise() {
       <h2>최근 주일 ${kind} 기록</h2>
       ${recent.length ? `<ul class="list">${recent.map((u) => `<li class="row">
         <div class="date-badge">${fmt(u.date)}</div>
-        <div class="grow"><div>${esc(u.text)}${u.item ? '' : ' <span class="chip tiny">목록에 없음</span>'}</div>${u.who ? `<div class="small muted">${esc(u.who)}</div>` : ''}</div>
+        <div class="grow"><div>${esc(kind === RECITE ? verseRef(u.text) : u.text)}${u.item ? '' : ' <span class="chip tiny">목록에 없음</span>'}</div>${u.who ? `<div class="small muted">${esc(u.who)}</div>` : ''}</div>
         ${u.item ? vbtn(u.item) : ''}
       </li>`).join('')}</ul>` : empty('주일 순서에 저장된 기록이 없습니다')}
       <p class="muted small">주일 → 주일 순서 → 편집의 '${kind} 내용'에 적은 것이 여기에 모입니다.</p>
@@ -1687,7 +1687,7 @@ function viewPraise() {
     ${orphans.length ? `<section class="card">
       <h2>목록에 없는 기록 <span class="muted small">${orphans.length}</span></h2>
       <p class="small muted">누르면 목록에 추가합니다. 번호${kind === '암송' ? '(장절)' : ''}를 맞춰 두면 기록이 자동으로 연결됩니다.</p>
-      <div class="chips">${orphans.slice(0, 20).map((u) => `<button type="button" class="ghost small" data-act="addFromUsage" data-text="${esc(u.text)}">＋ ${esc(u.text)}</button>`).join('')}</div>
+      <div class="chips">${orphans.slice(0, 20).map((u) => `<button type="button" class="ghost small" data-act="addFromUsage" data-text="${esc(u.text)}">＋ ${esc(kind === RECITE ? verseRef(u.text) : u.text)}</button>`).join('')}</div>
     </section>` : ''}
     ${fab('addLibrary', `${kind} 추가`)}`;
 }
@@ -1705,7 +1705,7 @@ function rotationCard() {
     <div class="card-head"><h2><button class="ghost small" data-act="rotYear" data-d="-1" aria-label="이전 해">◀</button> ${y}년 월별 암송 <button class="ghost small" data-act="rotYear" data-d="1" aria-label="다음 해">▶</button></h2><button class="ghost small" data-act="editRotation" data-y="${y}">수정</button></div>
     ${months.length ? `<ol class="rot">${months.map((k) => { const r = rot[k]; return `<li class="${k === cur ? 'on' : ''}"><span class="rm">${Number(k.slice(5))}월</span><div class="grow">
         <b>${r.person ? esc(displayNames(splitNames(r.person), r.ids, allMembers()).join(', ')) : '<span class="muted">담당 미정</span>'}</b>${k === cur ? ' <span class="chip tiny">이번 주일</span>' : ''}
-        ${r.verse ? `<div class="small">📖 ${esc(r.verse)}${vid(r.verse)}</div>` : ''}</div></li>`; }).join('')}</ol>
+        ${r.verse ? `<div class="small">📖 ${esc(verseRef(r.verse))}${vid(r.verse)}</div>` : ''}</div></li>`; }).join('')}</ol>
       ${pending ? `<p class="small"><button class="small" data-act="applyRotation">역할표·주일 순서에 반영 (${pending}건)</button></p>` : ''}
       <p class="muted small">저장하면 그 달 주일의 역할표 암송 담당과 주일 순서 암송 내용에 들어갑니다(지난 주일·대전도집회 주일 제외). 역할표나 주일 편집에서 따로 바꾼 주는 그대로 둡니다.</p>`
       : empty('월별 암송이 없습니다. 수정을 눌러 달마다 담당자와 구절을 적으세요.')}
