@@ -244,7 +244,8 @@ table.roles { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .field input, .field select, .field textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--bd); border-radius: 10px; background: #fff; font-size: 1rem; }
 .field input:focus, .field select:focus, .field textarea:focus { outline: 2px solid var(--c); border-color: transparent; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px; }
-.check input { position: absolute; opacity: 0; }
+.check { position: relative; display: inline-block; }
+.check input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } /* 칩 자리에만 (다른 버튼을 덮지 않게) */
 .check span { display: inline-block; padding: 7px 14px; border: 1px solid var(--bd); border-radius: 999px; cursor: pointer; }
 .check input:checked + span { background: var(--c); color: #fff; border-color: var(--c); }
 .check input:focus-visible + span { outline: 2px solid var(--c); }
@@ -617,3 +618,21 @@ a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
   .year-grid .ym p.muted { display: none; }
   body[data-page=schedule] h1.print-only { font-size: 12pt; margin-bottom: 4px; }
 }
+/* 입력 창 저장 버튼: 휴대폰 브라우저 주소창·하단 막대에 가리지 않게
+   - 높이를 실제 보이는 화면(dvh) 기준으로
+   - 저장·삭제 줄을 창 아래에 고정(스크롤해도 항상 보임), 아래 안전 영역만큼 띄움 */
+.sheet { max-height: 92vh; max-height: 92dvh; padding-bottom: 0; }
+.sheet .form-actions {
+  position: sticky; bottom: 0; z-index: 1; background: #fff;
+  margin: 12px -18px 0; padding: 10px 18px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--bd);
+}
+.sheet .form-actions button { min-height: 52px; font-size: 1.05rem; }
+.sheet .form-actions .primary { min-width: 0; }
+@media (min-width: 700px) { .sheet .form-actions .primary { flex: 0 0 auto; min-width: 200px; } }
+@media print { .sheet .form-actions { position: static; } }
+
+/* 구역편성: 구역별 봉사자 */
+.zvol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--bd); }
+.zvol .zh { margin-right: 4px; }
+.vcell span.warn-t { color: var(--warn); }

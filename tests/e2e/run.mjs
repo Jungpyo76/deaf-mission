@@ -776,6 +776,46 @@ await check('주중 고정 일정: 이 날만 수정·쉼·원래대로, 매주 
   await p.context().close();
 });
 
+await check('입력 창 저장 버튼: 긴 창에서도 스크롤 없이 아래에 보이고 누를 수 있음(휴대폰)', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/members', { viewport: { width: 390, height: 664 } });
+  await p.click('[data-act="addMember"] >> nth=0');
+  await p.waitForTimeout(300);
+  const r = await p.evaluate(() => { const bt = document.querySelector('.sheet .form-actions .primary'); const b = bt.getBoundingClientRect();
+    const hit = [[0.5, 0.5], [0.1, 0.15], [0.9, 0.85]].every(([x, y]) => bt.contains(document.elementFromPoint(b.left + b.width * x, b.top + b.height * y)));
+    return { top: b.top, bottom: b.bottom, h: b.height, w: b.width, vh: innerHeight, hit }; });
+  assert(r.hit && r.bottom <= r.vh - 8 && r.h >= 48 && r.w >= 300, JSON.stringify(r));
+  await p.context().close();
+});
+
+await check('입력 창 저장 버튼(PC): 숨은 체크박스가 버튼을 덮지 않음, 버튼 어디를 눌러도 됨', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/member/m1', { viewport: { width: 1440, height: 900 } });
+  await p.click('[data-act="editMember"]');
+  await p.waitForTimeout(300);
+  const r = await p.evaluate(() => {
+    const stray = [...document.querySelectorAll('.sheet .check input')].filter((i) => { const a = i.getBoundingClientRect(); const b = i.parentElement.getBoundingClientRect(); return a.left < b.left - 1 || a.top < b.top - 1 || a.right > b.right + 1 || a.bottom > b.bottom + 1; }).length;
+    const bt = document.querySelector('.sheet .form-actions .primary'); bt.scrollIntoView({ block: 'center' }); const b = bt.getBoundingClientRect();
+    const miss = [];
+    for (const x of [0.05, 0.3, 0.5, 0.7, 0.95]) for (const y of [0.1, 0.5, 0.9]) { const el = document.elementFromPoint(b.left + b.width * x, b.top + b.height * y); if (!bt.contains(el)) miss.push(`${x},${y}:${el?.tagName}.${el?.name || el?.className}`); }
+    return { stray, miss };
+  });
+  assert(!r.stray && !r.miss.length, JSON.stringify(r));
+  await p.context().close();
+});
+
+await check('구역편성: 봉사자도 구역에 편성되어 구역 카드·합계에 나옴, 미배정 봉사자 표시', async () => {
+  const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/zones');
+  await seed(p, () => { const f = window.__fake; const m1 = f.data.members.find((m) => m.id === 'm1'); m1.group = '가상1구역';
+    f.data.members.find((m) => m.id === 'v1').group = '가상1구역';
+    f.data.members.push({ id: 'v2', name: '가상봉사자둘', kind: '봉사자', status: '출석' }); f.emit('members'); });
+  await p.waitForTimeout(200);
+  const card = p.locator('section.zone', { hasText: '가상1구역' });
+  assert(await card.locator('.zvol >> text=가상봉사자').count() === 1, '구역 카드에 봉사자 없음');
+  assert((await card.locator('h2').innerText()).includes('봉사자 1명'), '봉사자 수 없음');
+  assert(await visible(p, '.zt >> text=봉사자'), '합계 표에 봉사자 줄 없음');
+  assert(await visible(p, '.vcell:has-text("가상봉사자둘") >> text=구역 미배정'), '미배정 표시 없음');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();
