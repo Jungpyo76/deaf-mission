@@ -341,7 +341,7 @@ const ACT_PERM = {
   addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
   attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
   addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
-  bulkCancel: 'schedule.write', bulkSave: 'members.write', absenceWeeks: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write', applyRotation: 'schedule.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write', absenceWeeks: 'members.write', restoreWeekly: 'schedule.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write', editRotation: 'schedule.write', applyRotation: 'schedule.write',
   addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
   editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
   addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
@@ -437,7 +437,7 @@ function fieldHtml(f, v) {
   }
 }
 
-function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit, onDelete, deleteLabel = '삭제', deleteAsk = '정말 삭제할까요?' }) {
+function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit, onDelete, deleteLabel = '삭제', deleteAsk = '정말 삭제할까요?', extra = null }) {
   $modal.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <header><h2>${esc(title)}</h2><button type="button" class="icon" data-close aria-label="닫기">✕</button></header>
@@ -445,6 +445,7 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
         ${fields.map((f) => fieldHtml(f, values[f.name])).join('')}
         <div class="form-actions">
           ${onDelete ? `<button type="button" class="danger" data-del>${esc(deleteLabel)}</button>` : ''}
+          ${extra ? `<button type="button" class="ghost" data-extra>${esc(extra.label)}</button>` : ''}
           <button type="submit" class="primary">${esc(submitLabel)}</button>
         </div>
       </form>
@@ -474,10 +475,14 @@ function openForm({ title, fields, values = {}, submitLabel = '저장', onSubmit
       toast('저장 실패: ' + err.message);
     }
   });
+  if (extra) $modal.querySelector('[data-extra]').addEventListener('click', async () => {
+    if (extra.ask && !await ask(extra.ask)) return;
+    try { await extra.run(); closeModal(); toast(`${extra.label} 했습니다`); } catch (err) { toast('실패: ' + err.message); }
+  });
   if (onDelete) {
     $modal.querySelector('[data-del]').addEventListener('click', async () => {
       if (!await ask(deleteAsk)) return;
-      try { await onDelete(); closeModal(); toast(deleteLabel === '삭제' ? '삭제했습니다' : `${deleteLabel} 했습니다`); } catch (err) { toast('삭제 실패: ' + err.message); }
+      try { await onDelete(); closeModal(); toast(deleteLabel.includes('삭제') ? '삭제했습니다' : `${deleteLabel} 했습니다`); } catch (err) { toast('삭제 실패: ' + err.message); }
     });
   }
   form.querySelectorAll('.photo-field').forEach(bindPhotoField);
@@ -1127,9 +1132,9 @@ const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAU
 /** 그날의 주중 고정 일정 (달력 표시용 가상 일정) */
 /** 대전도집회 기간에는 주중 고정 일정(수요말씀·봉사자 교제)을 쉼 */
 const weeklyEx = () => S.config.find((x) => x.key === 'weeklyEx')?.value || {};
-/** 날짜별로 바꾼 것(시간·이름·장소·메모·쉼) 반영. 쉬는 날은 '쉼'으로 보여 주어 되돌릴 수 있게 함 */
-const weeklyOn = (day) => revivalOn(day) ? [] : weeklyItems(weeklyCfg(), weeklyEx(), day, parse(day).getDay(), { keepOff: true })
-  .map((w) => ({ id: `w-${w.idx}-${day}`, title: w.off ? `쉼 · ${w.base.title}` : w.title, time: w.off ? '' : w.time, place: w.place, note: w.note || (w.changed && !w.off ? '이 날만 변경' : ''), date: day, category: REG, virtual: 'weekly', off: w.off }));
+/** 날짜별로 바꾼 것(시간·이름·장소·메모) 반영, 이 날만 삭제한 것은 뺌 */
+const weeklyOn = (day) => revivalOn(day) ? [] : weeklyItems(weeklyCfg(), weeklyEx(), day, parse(day).getDay())
+  .map((w) => ({ id: `w-${w.idx}-${day}`, title: w.title, time: w.time, place: w.place, note: w.note || (w.changed ? '이 날만 변경' : ''), date: day, category: REG, virtual: 'weekly' }));
 
 /** 주중 고정 일정 한 건 수정: 이 날만(날짜별 변경) 또는 매주(고정 일정 자체) */
 function weeklyOccForm(id) {
@@ -1145,19 +1150,18 @@ function weeklyOccForm(id) {
     title: `${base.title} · ${fmtLong(day)}`,
     fields: [
       { name: 'scope', label: '바꿀 범위', type: 'select', options: ['이 날만', `매주 (${DOW[base.dow]}요일 고정 일정 자체)`] },
-      { name: 'off', label: '이 날 쉼', type: 'select', options: ['아니요', '예 (이 날 모이지 않음)'] },
       { name: 'title', label: '이름', required: true },
       { name: 'time', label: '시간', type: 'time' },
       { name: 'place', label: '장소 (선택)' },
       { name: 'note', label: '메모 (선택)', placeholder: '예: 이번 주는 소예배실' },
     ],
-    values: { scope: '이 날만', off: x?.off ? '예 (이 날 모이지 않음)' : '아니요', title: x?.title || base.title, time: x?.time ?? base.time, place: x?.place || '', note: x?.note || '' },
+    values: { scope: '이 날만', title: x?.title || base.title, time: x?.time ?? base.time, place: x?.place || '', note: x?.note || '' },
     onSubmit: async (d) => {
       if (d.scope !== '이 날만') {
         const value = weeklyCfg().map((w, j) => (j === i ? { ...w, title: d.title, time: d.time } : w));
         return db.set('config', 'weekly', { key: 'weekly', value });
       }
-      const off = d.off !== '아니요';
+      const off = false; // 저장하면 (삭제했던 날도) 다시 모이는 날로
       const next = { ...weeklyEx() };
       const same = !off && d.title === base.title && d.time === base.time && !d.place && !d.note;
       if (same) delete next[key];
@@ -1167,9 +1171,11 @@ function weeklyOccForm(id) {
       for (const k of Object.keys(next)) if (k.slice(0, 10) < cut) delete next[k];
       return db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next });
     },
-    onDelete: x ? async () => { const next = { ...weeklyEx() }; delete next[key]; await db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next }); } : null,
-    deleteLabel: '원래대로',
-    deleteAsk: '이 날 바꾼 내용을 지우고 고정 일정대로 되돌릴까요?',
+    // 이 날만 삭제: 달력·알림·인쇄에서 빠짐. 매주 고정 일정은 그대로. 되살리기는 설정 → 주중 고정 일정
+    onDelete: async () => { const next = { ...weeklyEx(), [key]: { off: true } }; await db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next }); },
+    deleteAsk: `${fmtLong(day)} ${base.title}을(를) 삭제할까요?\n이 날만 지워지고 매주 고정 일정은 그대로입니다.\n(되살리기: 설정 → 주중 고정 일정)`,
+    extra: x ? { label: '원래대로', ask: '이 날 바꾼 내용을 지우고 고정 일정대로 되돌릴까요?',
+      run: async () => { const next = { ...weeklyEx() }; delete next[key]; await db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next }); } } : null,
   });
 }
 
@@ -2647,6 +2653,8 @@ function viewSettings() {
       <h2>주중 고정 일정</h2>
       <div class="small">${weeklyCfg().map((w) => `${DOW[w.dow]}요일 ${esc(w.time || '')} ${esc(w.title)}`).join('<br>') || '없음'}</div>
       <button class="ghost small" data-act="editWeekly">수정</button>
+      ${(() => { const del = Object.entries(weeklyEx()).filter(([k, v]) => v?.off && k.slice(0, 10) >= today()).sort();
+        return del.length ? `<h3 class="dayhead">이 날만 삭제한 일정</h3><ul class="list">${del.map(([k]) => `<li class="row"><span class="grow">${fmt(k.slice(0, 10))} ${esc(k.slice(11))}</span><button class="ghost small" data-act="restoreWeekly" data-k="${esc(k)}">되살리기</button></li>`).join('')}</ul>` : ''; })()}
     </section>
 
     <section class="card">
@@ -3330,6 +3338,7 @@ const ACTIONS = {
   editAccount: (el) => { const a = S.allowed.find((x) => x.id === el.dataset.id); if (a) accountForm(a); },
   exportData,
   sampleData,
+  restoreWeekly: async (el) => { const next = { ...weeklyEx() }; delete next[el.dataset.k]; await db.set('config', 'weeklyEx', { key: 'weeklyEx', value: next }); toast('되살렸습니다'); },
   showLongAbsent: () => { ui.memberStatus = '장기결석'; location.hash = '#/members'; },
   absenceWeeks: async (el) => { await db.set('config', 'absence', { key: 'absence', value: { weeks: Number(el.dataset.v) } }); toast(Number(el.dataset.v) ? `장기결석 기준: ${el.dataset.v}주 연속 결석` : '장기결석 자동 표시를 껐습니다'); },
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },

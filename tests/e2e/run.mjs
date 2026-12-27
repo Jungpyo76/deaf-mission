@@ -32,7 +32,7 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(sr
 const results = [];
 async function check(name, fn) {
   try { await fn(); results.push([name, true]); console.log('ok  ', name); } catch (e) {
-    results.push([name, false]); console.log('FAIL', name, '\n     ', e.message.split('\n')[0]);
+    results.push([name, false]); console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 3).join(' | '));
     // 실패 화면 저장(가상 데이터만): E2E_SHOTS=폴더
     if (process.env.E2E_SHOTS) for (const ctx of browser.contexts()) for (const pg of ctx.pages()) await pg.screenshot({ path: path.join(process.env.E2E_SHOTS, `${results.length}.png`) }).catch(() => {});
     for (const ctx of browser.contexts()) await ctx.close().catch(() => {});
@@ -731,7 +731,7 @@ await check('일정 분류: 예전 총회·집회 → 총회 / 교회집회, 월
   await p.context().close();
 });
 
-await check('주중 고정 일정: 이 날만 수정·쉼·원래대로, 매주 바꾸기', async () => {
+await check('주중 고정 일정: 이 날만 수정·이 날 삭제·되살리기, 매주 바꾸기', async () => {
   const p = await open({ email: 'admin@example.test', roles: ['admin'] }, '#/schedule');
   const wed = await p.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + ((3 - d.getDay() + 7) % 7 || 7)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
   await p.evaluate((w) => { const [y, m] = w.split('-').map(Number); return w; }, wed);
@@ -750,17 +750,18 @@ await check('주중 고정 일정: 이 날만 수정·쉼·원래대로, 매주 
   assert(!(await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weekly'))), '매주 설정이 바뀌면 안 됨');
   await goDay();
   assert(await visible(p, '.card >> text=가상 메모'), '이 날 변경 안 보임');
-  // 쉼
-  await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
-  await p.selectOption('.sheet select[name="off"]', { index: 1 });
-  await p.click('.sheet button[type=submit]');
-  await p.waitForTimeout(300);
-  await goDay();
-  assert(await visible(p, '.card >> text=쉼 · 수요말씀'), '쉼 표시 없음');
-  // 원래대로
+  // 이 날 삭제 → 달력에서 사라짐
   await p.click(`.card [data-act="editEvent"][data-id^="w-"]`);
   await p.click('.sheet [data-del]');
   await p.click('.ask-box [data-yes]');
+  await p.waitForTimeout(300);
+  assert((await p.evaluate((w) => window.__fake.data.config.find((x) => x.key === 'weeklyEx').value[`${w}|수요말씀`], wed)).off === true, '삭제 저장 안 됨');
+  await goDay();
+  assert(await p.locator('.card [data-act="editEvent"][data-id^="w-"]').count() === 0, '삭제했는데 보임');
+  assert(!(await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weekly'))), '매주 설정이 바뀌면 안 됨');
+  // 설정에서 되살리기
+  await p.goto(p.url().replace(/#.*/, '#/settings'));
+  await p.click('[data-act="restoreWeekly"]');
   await p.waitForTimeout(300);
   const ex2 = await p.evaluate(() => window.__fake.data.config.find((x) => x.key === 'weeklyEx')?.value);
   assert(!ex2[`${wed}|수요말씀`], '원래대로 안 됨');
