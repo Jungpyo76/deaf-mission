@@ -640,7 +640,9 @@ const orgInfo = () => S.config.find((x) => x.key === 'org')?.value || {};
 function viewZones() {
   const list = activeMembers().filter(isDeaf);
   const vols = activeMembers().filter((m) => !isDeaf(m));
-  const zones = [...new Set(list.map((m) => m.group || '미배정'))].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+  const zones = [...new Set([...list.map((m) => m.group || '미배정'), ...vols.filter((m) => m.group).map((m) => m.group)])].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+  const volsIn = (z) => vols.filter((m) => m.group === z).sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b));
+  const noZoneVols = vols.filter((m) => !m.group);
   const clubsOf = (arr) => [...CLUBS, ...(arr.some((m) => !CLUBS.includes(m.club)) ? ['기타'] : [])];
   const inClub = (arr, c) => arr.filter((m) => (c === '기타' ? !CLUBS.includes(m.club) : m.club === c));
   const org = orgInfo();
@@ -660,16 +662,18 @@ function viewZones() {
           <thead><tr><th></th>${zones.map((z) => `<th>${esc(z)}</th>`).join('')}<th>합계</th></tr></thead>
           <tbody>
             ${allClubs.map((c) => `<tr><th>${c}</th>${zones.map((z) => `<td>${inClub(list.filter((m) => (m.group || '미배정') === z), c).length}</td>`).join('')}<td><b>${inClub(list, c).length}</b></td></tr>`).join('')}
-            <tr class="cur"><th>합계</th>${zones.map((z) => `<td><b>${list.filter((m) => (m.group || '미배정') === z).length}</b></td>`).join('')}<td><b>${list.length}</b></td></tr>
+            <tr class="cur"><th>농인 합계</th>${zones.map((z) => `<td><b>${list.filter((m) => (m.group || '미배정') === z).length}</b></td>`).join('')}<td><b>${list.length}</b></td></tr>
+            ${vols.length ? `<tr><th>봉사자</th>${zones.map((z) => `<td>${volsIn(z).length}</td>`).join('')}<td><b>${vols.length - noZoneVols.length}</b>${noZoneVols.length ? `<span class="muted tiny-t"> (미배정 ${noZoneVols.length})</span>` : ''}</td></tr>` : ''}
           </tbody>
         </table>
       </div>
     </section>
     ${zones.map((z) => {
       const zm = list.filter((m) => (m.group || '미배정') === z);
+      const zv = z === '미배정' ? [] : volsIn(z);
       const cl = clubsOf(zm);
       return `<section class="card zone">
-        <div class="card-head"><h2>${esc(z)} <span class="muted small">${zm.length}명</span></h2></div>
+        <div class="card-head"><h2>${esc(z)} <span class="muted small">${zm.length}명${zv.length ? ` · 봉사자 ${zv.length}명` : ''}</span></h2></div>
         <div class="small">구역장 <b>${esc(lead(zm, '구역장') || '-')}</b> · 조장 <b>${esc(lead(zm, '조장') || '-')}</b></div>
         <div class="zgrid" style="grid-template-columns:repeat(${cl.length},1fr)">
           ${cl.map((c) => {
@@ -678,13 +682,14 @@ function viewZones() {
               ${ms.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}</a>`).join('') || '<span class="muted small zn">-</span>'}</div>`;
           }).join('')}
         </div>
+        ${zv.length ? `<div class="zvol"><span class="zh">🤝 봉사자 ${zv.length}</span>${zv.map((m) => `<a href="#/member/${m.id}" class="zn">${esc(m.name)}${m.position ? `<span class="muted tiny-t"> ${esc(m.position)}</span>` : ''}</a>`).join('')}</div>` : ''}
       </section>`;
     }).join('') || empty('성도를 등록하면 구역편성이 나옵니다')}
     ${vols.length ? `<section class="card wide">
       <div class="card-head"><h2>농선부 봉사자 (청인) <span class="muted small">${vols.length}명</span></h2></div>
       <div class="vgrid">${vols.sort((a, b) => (b.position ? 1 : 0) - (a.position ? 1 : 0) || byName(a, b)).map((m) => `
-        <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}</a>`).join('')}</div>
-      <p class="small muted">통역 ${vols.filter((m) => (m.position || '').includes('통역')).length}명</p>
+        <a href="#/member/${m.id}" class="vcell"><b>${esc(m.name)}</b>${m.position ? `<span class="${m.position.includes('통역') ? 'interp' : ''}">${esc(m.position)}</span>` : ''}<span class="${m.group ? '' : 'warn-t'}">${m.group ? esc(m.group) : '구역 미배정'}</span></a>`).join('')}</div>
+      <p class="small muted">통역 ${vols.filter((m) => (m.position || '').includes('통역')).length}명${noZoneVols.length ? ` · 구역 미배정 ${noZoneVols.length}명 (성도 정보 → 구역에서 편성)` : ''}</p>
     </section>` : ''}
     <p class="muted small center">구역·회·직분(구역장, 조장)은 성도 정보에서 바꿉니다.</p>`;
 }
