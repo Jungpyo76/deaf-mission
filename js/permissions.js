@@ -43,7 +43,7 @@ export function can(user, perm) {
 const READ_OF = {
   members: 'members.read', attendance: 'attendance.read', visits: 'visits.read',
   events: 'members.read', roles: 'members.read', sundays: 'members.read', courses: 'members.read',
-  minutes: 'members.read', config: 'members.read', allowed: 'accounts.manage',
+  minutes: 'members.read', config: 'members.read', library: 'members.read', allowed: 'accounts.manage',
 };
 export const readableCols = (user, cols) => cols.filter((c) => can(user, READ_OF[c] || '__none__'));
 

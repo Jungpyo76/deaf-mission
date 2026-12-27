@@ -1,7 +1,7 @@
 // 백업 v2 만들기·검사·미리보기 (순수 함수 — 브라우저와 Node 테스트에서 함께 씀)
 export const SCHEMA_VERSION = 2;
 /** 백업 대상. 권한(allowed)·알림 토큰(pushSubs)·발송 상태(notifyState)·변경 이력(audit)은 제외 */
-export const BACKUP_COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
+export const BACKUP_COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config', 'library'];
 const EXCLUDED = ['allowed', 'pushSubs', 'notifyState', 'audit'];
 /** 가져올 때 쓰는 순서 (성도 먼저) */
 const ORDER = ['members', 'config', 'events', 'courses', 'sundays', 'roles', 'minutes', 'attendance', 'visits'];
@@ -17,6 +17,7 @@ const REQUIRED = {
   minutes: (x) => (x.date && !DATE.test(x.date) ? '날짜 형식 오류' : null),
   courses: () => null,
   config: (x) => (x.key ? null : 'key 없음'),
+  library: (x) => (['찬송', '암송'].includes(x.kind) ? null : '종류(찬송·암송) 없음'),
 };
 
 export function makeBackup(rows, now = new Date()) {

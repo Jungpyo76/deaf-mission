@@ -11,7 +11,7 @@ const data = {
   ],
   attendance: [{ id: 'a1', date: '2026-12-13', service: '주일예배', present: ['m1'], guests: 1 }],
   visits: [{ id: 'vi1', memberId: 'm1', date: '2026-12-10', kind: '심방', content: '가상 내용' }],
-  events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], audit: [],
+  events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], library: [], audit: [],
   allowed: [
     { id: 'admin@example.test', name: '가상관리자', roles: ['admin'], enabled: true },
     { id: 'viewer@example.test', name: '가상열람자' },

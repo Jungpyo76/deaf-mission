@@ -565,3 +565,8 @@ main .small a, main a.small { display: inline-block; padding: 4px 0; }
   a { color: inherit; }
   main a[href="#/settings"] { display: none !important; }
 }
+
+/* 찬송·암송 */
+.praise-item .vlink, li .vlink { flex: none; }
+a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
+@media print { .vlink { display: none !important; } }

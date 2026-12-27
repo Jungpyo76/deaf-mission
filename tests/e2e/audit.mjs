@@ -24,7 +24,7 @@ await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${srv.address().port}/index.html`;
 
 export const SIZES = [[360, 800], [390, 844], [768, 1024], [1024, 768], [1440, 900]];
-export const PAGES = ['home', 'members', 'zones', 'visits', 'attendance', 'stats', 'schedule', 'edu', 'sunday', 'roles', 'transport', 'minutes', 'settings', 'notify'];
+export const PAGES = ['home', 'members', 'zones', 'visits', 'attendance', 'stats', 'schedule', 'edu', 'sunday', 'roles', 'transport', 'praise', 'minutes', 'settings', 'notify'];
 
 const browser = await chromium.launch();
 const report = [];

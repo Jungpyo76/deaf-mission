@@ -5,6 +5,7 @@ import { splitNames, labelOf, resolveMany, displayNames, isMine, doubleBooked, l
 import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from './backup.js';
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
+import { PRAISE_KINDS, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
 import {
   esc, today, fmt, fmtLong, parse, addDays, lastSunday, nextSunday, byDate, byName,
@@ -23,10 +24,10 @@ const EVENT_CATS = ['농인선교부', '농인선교부 정기', '수어교육',
 const OLD_SERVICE = { 주일예배: '주일 말씀', 오후예배: '오후 교제' };
 const SERVICES = ['주일 말씀', '오후 교제', '수요말씀', '봉사자 교제', '수어교육', '기타'];
 const DEFAULT_ROLES = ['통역', '찬송', '암송', '설교', '광고'];
-const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config'];
+const COLS = ['members', 'attendance', 'visits', 'events', 'roles', 'sundays', 'courses', 'minutes', 'config', 'library'];
 
 /* ================= 상태 ================= */
-const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], allowed: [] };
+const S = { members: [], attendance: [], visits: [], events: [], roles: [], sundays: [], courses: [], minutes: [], config: [], library: [], allowed: [] };
 let user = null;
 /** 서버에서 받은 그대로(삭제 표시 포함) — 백업용 */
 const RAW = {};
@@ -50,6 +51,7 @@ const ui = {
   roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
   stats: { weeks: 12, service: '주일 말씀' },
   home: { next: false },
+  praise: { kind: '찬송', q: '' },
 };
 
 function loadCats() {
@@ -247,13 +249,14 @@ const VIEWS = {
   sunday: ['주일 순서', viewSunday],
   roles: ['역할표', viewRoles],
   transport: ['수송', viewTransport],
+  praise: ['찬송·암송', viewPraise],
   settings: ['설정', viewSettings],
   notify: ['알림', viewNotify],
   minutes: ['회의록', viewMinutes],
   minute: ['회의록', viewMinute],
   photos: ['사진 넣기', viewPhotos],
 };
-const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday' };
+const NAV_OF = { photos: 'members', minutes: 'schedule', minute: 'schedule', edu: 'schedule', zones: 'members', member: 'members', visits: 'members', stats: 'attendance', roles: 'sunday', transport: 'sunday', praise: 'sunday' };
 
 function render() {
   if (!user) return;
@@ -294,7 +297,7 @@ const ACT_PERM = {
   addVisit: 'visits.write', editVisit: 'visits.write', visitDone: 'visits.write',
   attToggle: 'attendance.write', attAll: 'attendance.write', attNone: 'attendance.write', attSave: 'attendance.write', attDelete: 'attendance.delete',
   addEvent: 'schedule.write', editEvent: 'schedule.write', addNotice: 'schedule.write', importPreset: 'schedule.write', removePreset: 'schedule.write',
-  bulkCancel: 'schedule.write', bulkSave: 'members.write',
+  bulkCancel: 'schedule.write', bulkSave: 'members.write', addLibrary: 'schedule.write', editLibrary: 'schedule.write', addFromUsage: 'schedule.write',
   addCourse: 'schedule.write', editCourse: 'schedule.write', editSession: 'schedule.write', reschedCourse: 'schedule.write', courseLearners: 'schedule.write',
   editWeekly: 'schedule.write', addMinute: 'schedule.write', editMinute: 'schedule.write', toggleTodo: 'minutes.todo',
   addRole: 'schedule.write', editRoleCell: 'schedule.write', editSunday: 'schedule.write', editTemplate: 'schedule.write',
@@ -327,6 +330,7 @@ function afterRender(page) {
   applyPerms();
   if (page === 'schedule') fitCats();
   if (page === 'members') applyMemberFilter();
+  if (page === 'praise') applyPraiseFilter();
   if (page === 'notify') { markNotifySeen(); loadDevId(); } else updateBell();
 }
 
@@ -1533,7 +1537,8 @@ function sundayCard(date, compact = false) {
           ${T.worshipOrder.map((o) => {
             const who = personsFor(date, o);
             const d = p.details[o];
-            return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}</span></li>`;
+            const vid = d && PRAISE_KINDS.includes(o) ? safeUrl(matchItem(o, d, S.library)?.video) : '';
+            return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}${vid ? ` <a class="vlink small" href="${esc(vid)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''}</span></li>`;
           }).join('')}
           ${p.extras.length || p.extraNote ? `<li class="extra"><span class="ol">추가</span><span class="grow">${p.extras.map((x) => chip(x, 'ex')).join(' ')}
             ${bdays.length ? `<div class="small">🎂 ${bdays.map((m) => `${esc(m.name)}(${parse(m.birth).getDate()}일)`).join(', ')}</div>` : ''}
@@ -1563,6 +1568,7 @@ function sundaySubTabs(on) {
     <a href="#/sunday" class="${on === 'sunday' ? 'on' : ''}">주일 순서</a>
     <a href="#/roles" class="${on === 'roles' ? 'on' : ''}">역할표</a>
     <a href="#/transport" class="${on === 'transport' ? 'on' : ''}">수송</a>
+    <a href="#/praise" class="${on === 'praise' ? 'on' : ''}">찬송·암송</a>
   </div>`;
 }
 
@@ -1590,6 +1596,85 @@ function viewSunday() {
     <p class="muted small center">'기본값'은 고정 일정에서 자동으로 채운 순서입니다. 편집해서 저장하면 확정됩니다.</p>`;
 }
 
+/* ================= 찬송·암송 ================= */
+const libraryOf = (kind) => S.library.filter((x) => x.kind === kind && !x.deleted)
+  .sort((a, b) => (kind === '찬송' ? (Number(a.no) || 9999) - (Number(b.no) || 9999) : (a.ref || '').localeCompare(b.ref || '', 'ko')) || (a.title || '').localeCompare(b.title || '', 'ko'));
+
+function viewPraise() {
+  const kind = ui.praise.kind;
+  const y = new Date().getFullYear();
+  const usage = usageList(S.sundays, S.roles, S.library).filter((u) => u.kind === kind);
+  const st = usageStats(usage, y);
+  const list = libraryOf(kind);
+  const recent = usage.slice(0, 30);
+  const orphans = [...new Map(usage.filter((u) => !u.item).map((u) => [u.text.trim(), u])).values()];
+  const vbtn = (it) => { const v = safeUrl(it.video); return v ? `<a class="ghost small vlink" href="${esc(v)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''; };
+  return `
+    ${sundaySubTabs('praise')}
+    <div class="seg" role="group" aria-label="찬송·암송">
+      ${PRAISE_KINDS.map((k) => `<button type="button" class="${k === kind ? 'on' : ''}" data-act="praiseKind" data-v="${k}" aria-pressed="${k === kind}">${k === '찬송' ? '🎵 찬송' : '📖 암송'}</button>`).join('')}
+    </div>
+    <section class="card wide">
+      <div class="card-head"><h2>${kind} 목록 <span class="muted small">${list.length}</span></h2></div>
+      ${list.length ? `<div class="searchbar"><input type="search" id="praiseSearch" placeholder="${kind === '찬송' ? '번호·제목' : '장절·본문'} 찾기" value="${esc(ui.praise.q)}" aria-label="${kind} 찾기"></div>
+      <ul class="list" id="praiseList">${list.map((it) => {
+        const u = st[it.id];
+        return `<li class="row tap praise-item" data-act="editLibrary" data-id="${it.id}" data-search="${esc(`${itemText(it)} ${it.note || ''}`.toLowerCase())}">
+          <div class="grow"><b>${esc(itemLabel(it))}</b>
+            <div class="small muted">${u ? `최근 ${fmt(u.last)} · ${y}년 ${u.year}회 · 모두 ${u.count}회` : '아직 기록 없음'}${it.note ? ` · ${esc(it.note)}` : ''}</div></div>
+          ${vbtn(it)}
+        </li>`;
+      }).join('')}</ul><p class="muted small center" id="praiseNoMatch" hidden>찾는 ${kind}이(가) 없습니다</p>`
+        : empty(`${kind} 목록이 비어 있습니다. ＋로 추가하세요.`)}
+    </section>
+    <section class="card">
+      <h2>최근 주일 ${kind} 기록</h2>
+      ${recent.length ? `<ul class="list">${recent.map((u) => `<li class="row">
+        <div class="date-badge">${fmt(u.date)}</div>
+        <div class="grow"><div>${esc(u.text)}${u.item ? '' : ' <span class="chip tiny">목록에 없음</span>'}</div>${u.who ? `<div class="small muted">${esc(u.who)}</div>` : ''}</div>
+        ${u.item ? vbtn(u.item) : ''}
+      </li>`).join('')}</ul>` : empty('주일 순서에 저장된 기록이 없습니다')}
+      <p class="muted small">주일 → 주일 순서 → 편집의 '${kind} 내용'에 적은 것이 여기에 모입니다.</p>
+    </section>
+    ${orphans.length ? `<section class="card">
+      <h2>목록에 없는 기록 <span class="muted small">${orphans.length}</span></h2>
+      <p class="small muted">누르면 목록에 추가합니다. 번호${kind === '암송' ? '(장절)' : ''}를 맞춰 두면 기록이 자동으로 연결됩니다.</p>
+      <div class="chips">${orphans.slice(0, 20).map((u) => `<button type="button" class="ghost small" data-act="addFromUsage" data-text="${esc(u.text)}">＋ ${esc(u.text)}</button>`).join('')}</div>
+    </section>` : ''}
+    ${fab('addLibrary', `${kind} 추가`)}`;
+}
+
+function applyPraiseFilter() {
+  const q = ui.praise.q.trim().toLowerCase();
+  let n = 0;
+  document.querySelectorAll('.praise-item').forEach((li) => { li.hidden = !!q && !li.dataset.search.includes(q); if (!li.hidden) n++; });
+  const nm = document.getElementById('praiseNoMatch');
+  if (nm) nm.hidden = n > 0;
+}
+
+function libraryForm(it, preset = {}) {
+  const kind = it?.kind || preset.kind || ui.praise.kind;
+  const hymn = kind === '찬송';
+  openForm({
+    title: `${kind} ${it ? '수정' : '추가'}`,
+    fields: [
+      hymn ? { name: 'no', label: '찬송가 번호', type: 'number', placeholder: '예: 288' } : { name: 'ref', label: '장절', required: true, placeholder: '예: 시편 23:1' },
+      { name: 'title', label: hymn ? '제목' : '첫 구절·제목', required: hymn, placeholder: hymn ? '예: 예수를 나의 구주 삼고' : '예: 여호와는 나의 목자시니' },
+      { name: 'video', label: '수어 영상 주소 (선택)', type: 'url', placeholder: 'https://…' },
+      { name: 'note', label: '메모', placeholder: hymn ? '예: 부활절, 새가족 환영' : '예: 1월 암송' },
+    ],
+    values: it || preset,
+    onSubmit: async (d) => {
+      if (d.video && !safeUrl(d.video)) { toast('영상 주소는 https:// 로 시작해야 합니다'); throw cancelled(); }
+      const data = { kind, title: d.title, video: safeUrl(d.video), note: d.note, ...(hymn ? { no: d.no ? String(Number(d.no)) : '' } : { ref: d.ref }) };
+      const dup = libraryOf(kind).find((x) => x.id !== it?.id && (hymn ? data.no && x.no === data.no : x.ref && x.ref.replace(/\s/g, '') === data.ref.replace(/\s/g, '')));
+      if (dup && !await ask(`이미 목록에 있습니다: ${itemLabel(dup)}\n그래도 저장할까요?`, '저장')) throw cancelled();
+      return it ? db.update('library', it.id, data) : db.add('library', data);
+    },
+    onDelete: it ? () => db.remove('library', it.id) : null,
+  });
+}
+
 const DETAIL_HINT = { 찬송: '곡명·장', 암송: '본문 (예: 시편 23:1)', 설교: '제목·본문', 광고: '' };
 
 function sundayForm(date) {
@@ -1603,7 +1688,8 @@ function sundayForm(date) {
   ];
   order.forEach((o, i) => {
     fields.push({ name: `p${i}`, label: `${o} 담당`, type: 'datalist', options: peopleFor(o, (m) => m.name), placeholder: '이름 (여러 명은 쉼표로)' });
-    fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
+    if (PRAISE_KINDS.includes(o)) fields.push({ name: `d${i}`, label: `${o} 내용 (목록에서 고르거나 직접 입력)`, type: 'datalist', options: libraryOf(o).map(itemText), placeholder: DETAIL_HINT[o] ?? '' });
+    else fields.push({ name: `d${i}`, label: `${o} 내용`, placeholder: DETAIL_HINT[o] ?? '' });
   });
   if (!order.includes('통역')) fields.push({ name: 'interp', label: '통역 담당', type: 'datalist', options: peopleFor('통역', (m) => m.name), placeholder: '통역 봉사자' });
   const extraOpts = [...new Set([...T.extraEvents, ...p.extras])];
@@ -2504,7 +2590,7 @@ function trashCard() {
 
 /* ---- 변경 이력 보기 (관리자) ---- */
 const AUDIT_LABEL = { create: '추가', set: '저장', update: '수정', delete: '삭제', softDelete: '휴지통으로', restore: '되살림', save: '저장', import: '가져오기', export: '내보내기' };
-const COL_LABEL = { members: '성도', attendance: '출석', visits: '심방', events: '일정', roles: '역할표', sundays: '주일', courses: '수어교육', minutes: '회의록', config: '설정', allowed: '계정', backup: '백업' };
+const COL_LABEL = { members: '성도', attendance: '출석', visits: '심방', events: '일정', roles: '역할표', sundays: '주일', courses: '수어교육', minutes: '회의록', config: '설정', library: '찬송·암송 목록', allowed: '계정', backup: '백업' };
 async function showAudit() {
   let rows;
   try { rows = await store.recentAudit(100); } catch (e) { return toast('이력을 불러오지 못했습니다'); }
@@ -2979,6 +3065,15 @@ const ACTIONS = {
   exportData,
   sampleData,
   textSize: (el) => { setLargeText(el.dataset.v === 'large'); render(); },
+  praiseKind: (el) => { ui.praise.kind = el.dataset.v; ui.praise.q = ''; render(); },
+  addLibrary: () => libraryForm(null),
+  editLibrary: (el) => { const it = S.library.find((x) => x.id === el.dataset.id); if (it && can(user, 'schedule.write')) libraryForm(it); },
+  addFromUsage: (el) => {
+    const t = el.dataset.text || '';
+    const kind = ui.praise.kind;
+    const no = (t.match(/(\d{1,4})\s*장/) || t.match(/^\s*(\d{1,4})(?!\d|:)/) || [])[1] || '';
+    libraryForm(null, kind === '찬송' ? { kind, no, title: t.replace(/^\s*(새찬송가\s*)?\d{1,4}\s*장?\s*/, '') } : { kind, ref: t });
+  },
 };
 
 document.addEventListener('click', (e) => {
@@ -2995,6 +3090,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'praiseSearch') { ui.praise.q = e.target.value; applyPraiseFilter(); return; }
   if (e.target.id === 'memberSearch') {
     ui.memberSearch = e.target.value;
     applyMemberFilter();
