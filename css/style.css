@@ -570,7 +570,7 @@ main .small a, main a.small { display: inline-block; padding: 4px 0; }
 .praise-item .vlink, li .vlink { flex: none; }
 a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
 @media print { .vlink { display: none !important; } }
-.rot { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
-.rot li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 10px; }
+.rot { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+.rot li { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 10px; }
 .rot li.on { border-color: var(--c); background: var(--c2); }
 .rot .rm { color: var(--mu); min-width: 2.6em; }
