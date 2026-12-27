@@ -645,3 +645,4 @@ a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
   body[data-page=zones] .vols h2::after { content: ' — 구역 미배정'; font-size: .85em; color: #555; }
   body[data-page=zones] .card { padding: 8px 10px; margin-bottom: 6px; }
 }
+.bad-t { color: var(--bad); }
