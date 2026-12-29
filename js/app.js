@@ -699,7 +699,7 @@ function viewZones() {
   return `
     ${memberSubTabs('zones')}
     <h1 class="print-only">${new Date().getFullYear()}년 농인선교부 구역편성</h1>
-    <section class="card wide">
+    <section class="card wide no-print">
       <div class="card-head"><h2>농인선교부</h2>
         <span><button class="ghost small" data-act="editOrg">임원 수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
       <div class="kv"><span>농인선교부장</span><b>${esc(org.head || '-')}</b></div>
