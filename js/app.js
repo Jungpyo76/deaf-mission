@@ -51,7 +51,7 @@ const ui = {
   memberKind: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
   sched: { catOpen: (() => { try { return !!localStorage.getItem('dm_ui_catopen'); } catch { return false; } })(), only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
-  roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
+  roles: { y: parse(nextSunday()).getFullYear(), m: parse(nextSunday()).getMonth() + 1 }, // 다음 주일이 있는 달 (월말엔 다음 달)
   stats: { weeks: 12, service: '주일 말씀' },
   home: { next: false },
   praise: { kind: '찬송', q: '', ry: 0 },
@@ -699,7 +699,7 @@ function viewZones() {
   return `
     ${memberSubTabs('zones')}
     <h1 class="print-only">${new Date().getFullYear()}년 농인선교부 구역편성</h1>
-    <section class="card wide">
+    <section class="card wide no-print">
       <div class="card-head"><h2>농인선교부</h2>
         <span><button class="ghost small" data-act="editOrg">임원 수정</button> <button class="ghost small" data-act="print">🖨</button></span></div>
       <div class="kv"><span>농인선교부장</span><b>${esc(org.head || '-')}</b></div>
