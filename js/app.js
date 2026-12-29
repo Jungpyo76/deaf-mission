@@ -51,7 +51,7 @@ const ui = {
   memberKind: '전체',
   att: null, // { date, service, present:Set, guests, note, id }
   sched: { catOpen: (() => { try { return !!localStorage.getItem('dm_ui_catopen'); } catch { return false; } })(), only: loadCats(), view: 'month', y: new Date().getFullYear(), m: new Date().getMonth() + 1, sel: today() },
-  roles: { y: new Date().getFullYear(), m: new Date().getMonth() + 1 },
+  roles: { y: parse(nextSunday()).getFullYear(), m: parse(nextSunday()).getMonth() + 1 }, // 다음 주일이 있는 달 (월말엔 다음 달)
   stats: { weeks: 12, service: '주일 말씀' },
   home: { next: false },
   praise: { kind: '찬송', q: '', ry: 0 },
