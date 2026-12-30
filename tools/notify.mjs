@@ -151,8 +151,8 @@ async function delDoc(path) {
 /* ---------- 데이터 ---------- */
 const NOW_MS = EMU && process.env.NOTIFY_NOW ? Date.parse(process.env.NOTIFY_NOW) : Date.now();
 const NOW = { ...kstNow(NOW_MS), ms: NOW_MS };
-const [events, sundays, config, courses, allSubs, allowed] = await Promise.all(['events', 'sundays', 'config', 'courses', 'pushSubs', 'allowed'].map(list));
-const schedule = makeSchedule({ events, sundays, config, courses });
+const [events, sundays, config, courses, roles, allSubs, allowed] = await Promise.all(['events', 'sundays', 'config', 'courses', 'roles', 'pushSubs', 'allowed'].map(list));
+const schedule = makeSchedule({ events, sundays, config, courses, roles });
 const { subs, skipped } = eligibleSubs(allSubs, allowed);
 console.log(`한국 시간 ${NOW.today} ${NOW.hour}시 · 모드 ${MODE} · 등록 기기 ${allSubs.length}대 중 발송 대상 ${subs.length}대`
   + ` (계정 없음 ${skipped.noAccount} · 중지 ${skipped.disabled} · 이메일 없음 ${skipped.noEmail})`);

@@ -2,7 +2,7 @@
 // 앱(js/app.js)의 정기일정·대전도집회 예외·교제 순환·수어교육 취소 규칙과 같아야 한다 → tests/unit/notify.test.js
 import crypto from 'node:crypto';
 import { normCat, normCats } from '../js/categories.js';
-import { weeklyItems } from '../js/weekly.js';
+import { weeklyItems, dutyText } from '../js/weekly.js';
 
 export const REG = '농인선교부 정기';
 const pad = (n) => String(n).padStart(2, '0');
@@ -22,7 +22,7 @@ export const newFel = (f) => (f === '회별교제 후 팀별교제' ? '회별교
 const ALT = '구역·초청 격월';
 
 /** 일정 계산기: 앱과 같은 규칙 */
-export function makeSchedule({ events = [], sundays = [], config = [], courses = [] }) {
+export function makeSchedule({ events = [], sundays = [], config = [], courses = [], roles = [] }) {
   const cfg = (k) => config.find((c) => c.key === k || c.id === k)?.value;
   const T = {
     meetTime: '10:00', meetTitle: '봉사자 모임', worshipTime: '11:00', worshipTitle: '주일 말씀',
@@ -56,7 +56,8 @@ export function makeSchedule({ events = [], sundays = [], config = [], courses =
       ];
     }
     if (rev) return [];
-    return weeklyItems(WEEKLY, cfg('weeklyEx') || {}, day, dow).map((w) => ({ time: w.time, title: w.title, category: REG }));
+    const who = dow === 3 ? dutyText(roles, day, (r) => String(r.person || '').split(/\s*,\s*/)) : '';
+    return weeklyItems(WEEKLY, cfg('weeklyEx') || {}, day, dow).map((w) => ({ time: w.time, title: w.title, category: REG, ...(who ? { who } : {}) }));
   }
   const courseOn = (day) => courses.flatMap((c) => (c.sessions || [])
     .filter((s) => s.date === day && (s.status || (s.done ? '완료' : '예정')) !== '취소')
@@ -154,7 +155,7 @@ export function planRun({ now, subs, events, schedule, state = {}, sent = {} }) 
       const cats = new Set(normCats(s.cats));
       const mine = items.filter((i) => cats.has(i.category));
       if (!mine.length) continue;
-      push(key, s, { title: `📅 ${label} ${fmt(day)} 일정 ${mine.length}건`, body: mine.map((i) => `${i.time ? `${i.time} ` : ''}${i.title}`).join('\n'), url: '#/schedule', tag: key });
+      push(key, s, { title: `📅 ${label} ${fmt(day)} 일정 ${mine.length}건`, body: mine.map((i) => `${i.time ? `${i.time} ` : ''}${i.title}${i.who ? ` (${i.who})` : ''}`).join('\n'), url: '#/schedule', tag: key });
     }
     return key;
   };

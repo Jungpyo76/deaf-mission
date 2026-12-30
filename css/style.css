@@ -666,3 +666,10 @@ a.vlink { color: var(--c); font-weight: 600; white-space: nowrap; }
   body[data-page=zones] .vcell span { font-size: 9pt !important; }
   body[data-page=zones] main > p.center { display: none; }
 }
+
+/* 역할표: 수요말씀 담당 표 */
+.wed-h { font-size: 1.05rem; margin: 18px 0 6px; }
+.table-wrap.wed-wrap { max-width: 520px; }
+.psun table.pwed { width: 60%; margin-top: 3px; }
+.psun table.pwed .pdate { width: 20%; }
+@media print { .wed-h { font-size: 11pt; margin: 8px 0 3px; } }
