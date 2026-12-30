@@ -872,6 +872,47 @@ await check('장기결석: 출석 기록이 아예 없으면(등록일이 최근
   await p.context().close();
 });
 
+await check('수요말씀 담당: 역할표 아래 표에서 말씀준비·통역 배정 → 달력·나의 할 일·월별 인쇄에 표시, 주일 표에는 안 섞임', async () => {
+  const p = await open(ADMIN, '#/roles');
+  const cellSel = '.wed-roles [data-act="editRoleCell"][data-role="말씀준비"]';
+  assert(await p.locator(cellSel).count() >= 4, '수요말씀 표 없음');
+  const futureWed = await p.$$eval('.wed-roles tbody tr', (rs) => rs.filter((r) => !r.classList.contains('past')).map((r) => r.querySelector('[data-act]').dataset.date)[0]);
+  await p.click(`${cellSel}[data-date="${futureWed}"]`);
+  assert(await p.locator('.sheet select[name="role"] option').allInnerTexts().then((o) => o.join() === '말씀준비,통역'), '수요말씀 역할 선택지가 다름');
+  await p.fill('.sheet input[name="person"]', '가상봉사자');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  if (await p.locator('.ask-box').count()) { await p.click('.ask-box [data-yes]'); await p.waitForTimeout(150); }
+  await p.click(`.wed-roles [data-act="editRoleCell"][data-role="통역"][data-date="${futureWed}"]`);
+  await p.fill('.sheet input[name="person"]', '가상성도1');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(200);
+  if (await p.locator('.ask-box').count()) { await p.click('.ask-box [data-yes]'); await p.waitForTimeout(150); }
+  const saved = await p.evaluate((d) => window.__fake.data.roles.filter((r) => r.date === d).map((r) => `${r.role}:${r.person}:${(r.personIds || []).join()}`).sort(), futureWed);
+  assert(JSON.stringify(saved) === JSON.stringify(['말씀준비:가상봉사자:v1', '통역:가상성도1:m1']), JSON.stringify(saved));
+  assert(await p.locator(`table.roles:not(.wed-roles) [data-date="${futureWed}"]`).count() === 0, '주일 표에 수요일 줄이 생김');
+  assert(await p.locator('table.roles:not(.wed-roles) th', { hasText: '말씀준비' }).count() === 0, '주일 표에 말씀준비 칸');
+  // 달력 (계산 함수는 E2E 표시가 있을 때만 열림)
+  await p.context().addInitScript(() => { window.__E2E = true; });
+  const keep = await p.evaluate(() => window.__fake.data.roles);
+  await p.reload(); await p.waitForTimeout(300);
+  await seed(p, (rs) => { window.__fake.data.roles = rs; window.__fake.emit('roles'); }, keep); // 새로 고침하면 가짜 저장소가 처음으로 돌아가므로 다시 넣음
+  const day = await p.evaluate((d) => window.__dm.allOn(d).find((e) => e.title === '수요말씀'), futureWed);
+  assert(day?.note.includes('말씀준비 가상봉사자 · 통역 가상성도1'), JSON.stringify(day));
+  // 월별 인쇄 역할표
+  const [yy, mm] = futureWed.split('-').map(Number);
+  await p.goto(p.url().replace(/#.*/, '#/schedule'));
+  await p.waitForTimeout(200);
+  const pw = await p.evaluate(([y, m]) => window.__dm.printSundays?.(y, m) || '', [yy, mm]);
+  assert(pw.includes('pwed') && pw.includes('가상봉사자'), '월별 인쇄에 수요말씀 없음');
+  await p.context().close();
+  // 나의 할 일 (계정에 연결된 성도: 가상봉사자)
+  const q = await open({ email: 'v@example.test', roles: ['admin'], memberId: 'v1' }, '#/home');
+  await seed(q, (d) => { window.__fake.data.roles.push({ id: 'rw', date: d, role: '말씀준비', person: '가상봉사자', personIds: ['v1'] }); window.__fake.emit('roles'); }, futureWed);
+  assert(await visible(q, '.card >> text=말씀준비'), '나의 할 일에 말씀준비 없음');
+  await q.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();

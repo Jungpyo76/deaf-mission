@@ -6,7 +6,7 @@ import { makeBackup, readBackup, previewImport, writesFor, BACKUP_COLS } from '.
 import { PRESET_2027 } from './presets/2027.js';
 import { checkBulkFiles } from './files.js';
 import { normEvent, normCats } from './categories.js';
-import { weeklyItems, exKey } from './weekly.js';
+import { weeklyItems, exKey, WED_ROLES, isWedRole, dutyText } from './weekly.js';
 import { ABSENCE_DEFAULT, sundaySessions, absenceStreak, effectiveStatus } from './absence.js';
 import { PRAISE_KINDS, verseRef, itemText, itemLabel, matchItem, usageList, usageStats, safeUrl } from './praise.js';
 const PRESETS = [PRESET_2027];
@@ -97,7 +97,7 @@ const roleTypes = () => {
   return c?.value?.length ? c.value : DEFAULT_ROLES;
 };
 /* 맡는 봉사 분야: 봉사자 프로필에 체크 → 사람 고를 때 그 분야 사람을 먼저 */
-const SERVE_EXTRA = ['통역', '수송 운전'];
+const SERVE_EXTRA = ['통역', '말씀준비', '수송 운전'];
 const serveAreas = () => [...new Set([...roleTypes(), ...(tpl().worshipOrder || []), ...SERVE_EXTRA])].filter(Boolean);
 const servesOf = (m) => (Array.isArray(m?.serves) ? m.serves : []);
 /** 사람 고르기 목록(datalist): 그 분야를 맡는 사람 먼저, 표시 '★ 분야' */
@@ -1133,8 +1133,22 @@ const weeklyCfg = () => S.config.find((x) => x.key === 'weekly')?.value || DEFAU
 /** 대전도집회 기간에는 주중 고정 일정(수요말씀·봉사자 교제)을 쉼 */
 const weeklyEx = () => S.config.find((x) => x.key === 'weeklyEx')?.value || {};
 /** 날짜별로 바꾼 것(시간·이름·장소·메모) 반영, 이 날만 삭제한 것은 뺌 */
-const weeklyOn = (day) => revivalOn(day) ? [] : weeklyItems(weeklyCfg(), weeklyEx(), day, parse(day).getDay())
-  .map((w) => ({ id: `w-${w.idx}-${day}`, title: w.title, time: w.time, place: w.place, note: w.note || (w.changed ? '이 날만 변경' : ''), date: day, category: REG, virtual: 'weekly' }));
+const weeklyOn = (day) => {
+  if (revivalOn(day)) return [];
+  const dow = parse(day).getDay();
+  const who = dow === 3 ? dutyText(rolesView(), day, (r) => shown(r.person, r.personIds)) : ''; // 수요말씀 담당
+  return weeklyItems(weeklyCfg(), weeklyEx(), day, dow)
+    .map((w) => ({ id: `w-${w.idx}-${day}`, title: w.title, time: w.time, place: w.place, note: [who, w.note || (w.changed ? '이 날만 변경' : '')].filter(Boolean).join(' · '), who, date: day, category: REG, virtual: 'weekly' }));
+};
+/** 그 달 수요말씀 날짜 (대전도집회·이 날만 삭제한 날 빼고, 담당이 이미 있는 날은 포함) */
+const wedDatesOf = (y, m, monthRoles) => {
+  const ds = [];
+  for (let d = new Date(y, m - 1, 1); d.getMonth() === m - 1; d.setDate(d.getDate() + 1)) {
+    const day = ymd(d);
+    if (d.getDay() === 3 && weeklyOn(day).length) ds.push(day);
+  }
+  return [...new Set([...ds, ...monthRoles.filter(isWedRole).map((r) => r.date)])].sort();
+};
 
 /** 주중 고정 일정 한 건 수정: 이 날만(날짜별 변경) 또는 매주(고정 일정 자체) */
 function weeklyOccForm(id) {
@@ -1602,9 +1616,12 @@ function printMonth(y, m) {
 /** 인쇄용 이달 역할표 (달력 아래 남는 자리에, 역할표 화면과 같은 주일 × 역할) */
 function printSundays(y, m) {
   const key = `${y}-${pad(m)}`;
-  const monthRoles = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
+  const allMonth = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
+  const monthRoles = allMonth.filter((r) => !isWedRole(r));
   const dates = [...new Set([...sundaysOfMonth(y, m), ...monthRoles.map((r) => r.date)])].sort();
   if (!dates.length) return '';
+  const wedDates = wedDatesOf(y, m, allMonth);
+  const wedT = wedDates.length ? `<table class="pwed"><thead><tr><th class="pdate">수요말씀</th>${WED_ROLES.map((t) => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${wedDates.map((d) => `<tr><th class="pdate">${fmt(d)}</th>${WED_ROLES.map((t) => `<td>${esc(allMonth.filter((r) => r.date === d && r.role === t).flatMap((r) => shown(r.person, r.personIds)).join(', '))}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
   const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
   const rows = dates.map((date) => {
     const p = parse(date).getDay() === 0 ? sundayPlan(date) : null;
@@ -1614,7 +1631,7 @@ function printSundays(y, m) {
     return `<tr>${head}${types.map((t) => { const who = monthRoles.filter((r) => r.date === date && r.role === t).flatMap((r) => shown(r.person, r.personIds)).join(', '); return `<td>${who ? esc(who) : ''}</td>`; }).join('')}</tr>`;
   }).join('');
   return `<div class="psun print-only"><h2>${m}월 역할표</h2>
-    <table><thead><tr><th class="pdate">날짜</th>${types.map((t) => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    <table><thead><tr><th class="pdate">날짜</th>${types.map((t) => `<th>${esc(t)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>${wedT}</div>`;
 }
 
 function yearView() {
@@ -2234,17 +2251,19 @@ function transportCfgForm() {
 
 /* ================= 역할 ================= */
 function roleForm(r, preset = {}) {
-  const role0 = r?.role || preset.role || roleTypes()[0];
+  const wed = isWedRole(r || preset); // 수요말씀 칸
+  const kinds = wed ? WED_ROLES : roleTypes();
+  const role0 = r?.role || preset.role || kinds[0];
   const names = peopleFor(role0);
   openForm({
     title: r ? '역할 수정' : '역할 배정',
     fields: [
       { name: 'date', label: '날짜', type: 'date', required: true },
-      { name: 'role', label: '역할', type: 'select', options: [...new Set([...roleTypes(), ...(r ? [r.role] : [])])] },
+      { name: 'role', label: wed ? '수요말씀 역할' : '역할', type: 'select', options: [...new Set([...kinds, ...(r ? [r.role] : [])])] },
       { name: 'person', label: '맡은 사람', type: 'datalist', options: names, required: true, placeholder: '이름 (여러 명은 쉼표로)' },
       { name: 'note', label: '메모', placeholder: '예: 찬송가 288장, 시편 23편' },
     ],
-    values: r ? { ...r, person: toInput(splitNames(r.person), r.personIds) } : { date: nextSunday(), role: roleTypes()[0], ...preset },
+    values: r ? { ...r, person: toInput(splitNames(r.person), r.personIds) } : { date: nextSunday(), role: kinds[0], ...preset },
     onSubmit: async (d) => {
       const rm = resolveMany(d.person, S.members);
       await confirmPeople(rm);
@@ -2268,15 +2287,22 @@ function roleForm(r, preset = {}) {
 function viewRoles() {
   const { y, m } = ui.roles;
   const key = `${y}-${pad(m)}`;
-  const monthRoles = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
+  const allMonth = rolesView().filter((r) => (r.date || '').slice(0, 7) === key);
+  const monthRoles = allMonth.filter((r) => !isWedRole(r)); // 수요말씀 담당은 아래 표
   const dates = [...new Set([...sundaysOfMonth(y, m), ...monthRoles.map((r) => r.date)])].sort();
   const types = [...new Set([...roleTypes(), ...monthRoles.map((r) => r.role)])];
+  const wedDates = wedDatesOf(y, m, allMonth);
   const t = today();
   const count = {};
-  monthRoles.forEach((r) => shown(r.person, r.personIds).forEach((p) => {
+  allMonth.forEach((r) => shown(r.person, r.personIds).forEach((p) => {
     count[p] = (count[p] || 0) + 1;
   }));
-  const dblOf = Object.fromEntries(dates.map((d) => [d, new Set(doubleBooked(roleEntries(d)).map((x) => x.who))]));
+  const dblOf = Object.fromEntries([...dates, ...wedDates].map((d) => [d, new Set(doubleBooked(roleEntries(d)).map((x) => x.who))]));
+  const cell = (d, rt) => {
+    const rs = allMonth.filter((r) => r.date === d && r.role === rt);
+    return `<td class="tap" data-act="editRoleCell" data-date="${d}" data-role="${esc(rt)}">
+      ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.fromRotation ? '<div class="muted tiny-t">월별 순서</div>' : ''}${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
+  };
   const people = Object.entries(count).sort((a, b) => b[1] - a[1]);
   return `
     ${sundaySubTabs('roles')}
@@ -2292,14 +2318,17 @@ function viewRoles() {
         <thead><tr><th>날짜</th>${types.map((rt) => `<th>${esc(rt)}</th>`).join('')}</tr></thead>
         <tbody>${dates.map((d) => `<tr class="${d === nextSunday() ? 'cur' : ''} ${d < t ? 'past' : ''}">
           <th>${fmt(d)}</th>
-          ${types.map((rt) => {
-            const rs = monthRoles.filter((r) => r.date === d && r.role === rt);
-            return `<td class="tap" data-act="editRoleCell" data-date="${d}" data-role="${esc(rt)}">
-              ${rs.length ? rs.map((r) => `<div>${shown(r.person, r.personIds).map((n) => (dblOf[d].has(n) ? `<span class="dbl" title="같은 날 다른 역할도 맡음">${esc(n)}<span class="sr">(겸임)</span> ⚠</span>` : esc(n))).join(', ')}</div>${r.fromRotation ? '<div class="muted tiny-t">월별 순서</div>' : ''}${r.note ? `<div class="muted tiny-t">${esc(r.note)}</div>` : ''}`).join('') : '<span class="plus">＋</span>'}</td>`;
-          }).join('')}
+          ${types.map((rt) => cell(d, rt)).join('')}
         </tr>`).join('')}</tbody>
       </table>
     </div>
+    ${wedDates.length ? `<h2 class="wed-h">수요말씀</h2>
+    <div class="table-wrap wed-wrap">
+      <table class="roles wed-roles">
+        <thead><tr><th>날짜</th>${WED_ROLES.map((rt) => `<th>${esc(rt)}</th>`).join('')}</tr></thead>
+        <tbody>${wedDates.map((d) => `<tr class="${d < t ? 'past' : ''}"><th>${fmt(d)}</th>${WED_ROLES.map((rt) => cell(d, rt)).join('')}</tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
     <p class="muted small center">칸을 누르면 배정·수정할 수 있습니다. 주일이 아닌 날은 ＋ 버튼으로 추가하세요. ⚠ = 같은 날 다른 역할도 맡음(겸임)</p>
     <section class="card">
       <h2>${m}월 섬김 횟수</h2>
@@ -3456,6 +3485,6 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 // 테스트 전용: 앱과 알림 스크립트(tools/notify-core.mjs)의 일정 계산이 같은지 비교할 때만 노출
-if (window.__E2E) window.__dm = { allOn };
+if (window.__E2E) window.__dm = { allOn, printSundays };
 
 boot();

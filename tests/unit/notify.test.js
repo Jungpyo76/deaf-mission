@@ -154,3 +154,23 @@ test('기기별 기록 정리: 진행 중인 공지 기록은 오래돼도 남�
   const out = pruneSent({ d1: { 'notice:2026-11-01:n1': 'ok', 'notice:2026-11-01:n0': 'ok' } }, '2027-01-03', 3, ['n1']);
   assert.deepEqual(out, { d1: { 'notice:2026-11-01:n1': 'ok' } });
 });
+
+test('수요말씀 담당: 일정 계산·알림 본문에 붙음, 주일 역할·다른 날은 안 붙음', async () => {
+  const { dutyText, isWedRole } = await import('../../js/weekly.js');
+  const roles = [
+    { date: '2027-01-06', role: '말씀준비', person: '가상A' },
+    { date: '2027-01-06', role: '통역', person: '가상B, 가상C' },
+    { date: '2027-01-03', role: '통역', person: '가상D' }, // 주일 통역은 수요말씀 아님
+  ];
+  assert.equal(isWedRole(roles[0]), true);
+  assert.equal(isWedRole(roles[2]), false);
+  assert.equal(dutyText(roles, '2027-01-06'), '말씀준비 가상A · 통역 가상B, 가상C');
+  assert.equal(dutyText(roles, '2027-01-13'), '');
+  const s2 = makeSchedule({ roles });
+  const wed = s2.itemsOn('2027-01-06').find((i) => i.title === '수요말씀');
+  assert.equal(wed.who, '말씀준비 가상A · 통역 가상B, 가상C');
+  assert.ok(!s2.itemsOn('2027-01-07').some((i) => i.who));
+  const p = planRun({ now: { today: '2027-01-05', hour: 20, ms: 0 }, subs: SUBS, events: [], schedule: s2, state: { noticeTs: 1 } });
+  const eve = p.jobs.find((j) => j.keys[0] === 'eve:2027-01-06');
+  assert.match(eve.msg.body, /수요말씀 \(말씀준비 가상A · 통역 가상B, 가상C\)/);
+});
