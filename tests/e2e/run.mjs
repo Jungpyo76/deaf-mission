@@ -913,6 +913,27 @@ await check('수요말씀 담당: 역할표 아래 표에서 말씀준비·통�
   await q.context().close();
 });
 
+await check('오후 교제 추가 순서: 주일 순서 편집에서 체크·메모 → 오후 교제 칸에 표시(말씀 추가와 따로), 생월축하 명단, 저장 값', async () => {
+  const p = await open(ADMIN, '#/sunday');
+  const d = await p.$eval('.card.sunday [data-act="editSunday"]', (b) => b.dataset.date);
+  await seed(p, () => { const m = window.__fake.data.members.find((x) => x.id === 'm1'); m.birth = `1960-${String(new Date(document.querySelector('.card.sunday [data-act="editSunday"]').dataset.date).getMonth() + 1).padStart(2, '0')}-05`; window.__fake.emit('members'); });
+  await p.click(`.card.sunday [data-act="editSunday"][data-date="${d}"]`);
+  await p.$$eval('.sheet [name="extras"]:checked', (xs) => xs.forEach((x) => x.click())); // 말씀 쪽 추가 순서는 비움
+  await p.click('.sheet [name="felExtras"][value="생월축하"]');
+  await p.fill('.sheet input[name="felExtraNote"]', '가상 케이크');
+  await p.click('.sheet button[type=submit]');
+  await p.waitForTimeout(300);
+  if (await p.locator('.ask-box').count()) { await p.click('.ask-box [data-yes]'); await p.waitForTimeout(200); }
+  const doc = await p.evaluate((dd) => window.__fake.data.sundays.find((x) => x.id === dd || x.date === dd), d);
+  assert(JSON.stringify(doc.felExtras) === '["생월축하"]' && doc.felExtraNote === '가상 케이크' && doc.extras.length === 0, JSON.stringify(doc));
+  const card = p.locator('.card.sunday', { has: p.locator(`[data-act="editSunday"][data-date="${d}"]`) });
+  const blocks = card.locator('.prog .blk');
+  const fel = await blocks.nth(2).innerText();
+  assert(fel.includes('생월축하') && fel.includes('가상 케이크') && fel.includes('가상성도1'), fel);
+  assert(!(await blocks.nth(1).innerText()).includes('생월축하'), '말씀 쪽에 생월축하가 나옴');
+  await p.context().close();
+});
+
 // ================= 4단계: 앱 ↔ 알림 일정 계산 일치 (T10) =================
 await check('T10: 앱과 알림 스크립트가 같은 날 같은 일정을 만듦 (70일, 집회·특별 주일·교육 취소 포함)', async () => {
   const ctx = await browser.newContext();
@@ -1056,7 +1077,8 @@ await check('성도 출석: 출석/전체 = 올해 지난 주일 수 기준, 예
   });
   await p.waitForTimeout(200);
   const txt = await p.locator('.stats3').innerText();
-  assert(txt.includes(`1/${want.n}`) && txt.includes('출석/전체') && txt.includes(`${want.y}년 주일 출석률`), txt.replace(/\n/g, ' '));
+  // 새해 첫 주일 전(예: 1월 1일)에는 올해 지난 주일이 없어 0/0
+  assert(txt.includes(want.n ? `1/${want.n}` : '0/0') && txt.includes('출석/전체') && txt.includes(`${want.y}년 주일 출석률`), txt.replace(/\n/g, ' '));
   await p.context().close();
 });
 

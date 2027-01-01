@@ -1206,7 +1206,7 @@ function sundayOn(day) {
   return [
     { ...base, id: `s-1-${day}`, time: T.meetTime, title: T.meetTitle, note: p.meetNote },
     { ...base, id: `s-2-${day}`, time: T.worshipTime, title: T.worshipTitle, note: [who, extras && `추가: ${extras}`].filter(Boolean).join(' / ') },
-    { ...base, id: `s-3-${day}`, time: T.fellowshipTime, title: `${T.fellowshipTitle}${p.fellowship ? ` · ${p.fellowship}` : ''}`, note: p.fellowshipNote },
+    { ...base, id: `s-3-${day}`, time: T.fellowshipTime, title: `${T.fellowshipTitle}${p.fellowship ? ` · ${p.fellowship}` : ''}`, note: [p.fellowshipNote, p.felExtras.length && `추가: ${p.felExtras.join(', ')}`].filter(Boolean).join(' / ') },
   ];
 }
 const regularOn = (day) => [...sundayOn(day), ...weeklyOn(day)];
@@ -1711,6 +1711,8 @@ function sundayPlan(date) {
     extraNote: doc?.extraNote || '',
     fellowship: doc?.fellowship != null ? newFel(doc.fellowship) : defaultFellowship(date),
     fellowshipNote: doc?.fellowshipNote || '',
+    felExtras: Array.isArray(doc?.felExtras) ? doc.felExtras : [], // 오후 교제 추가 순서
+    felExtraNote: doc?.felExtraNote || '',
     meetNote: doc?.meetNote || '',
     note: doc?.note || (auto ? REVIVAL_SUN : ''),
   };
@@ -1727,7 +1729,8 @@ function sundayCard(date, compact = false) {
   const p = sundayPlan(date);
   const month = parse(date).getMonth() + 1;
   const interp = T.worshipOrder.includes('통역') ? '' : personsFor(date, '통역');
-  const bdays = p.extras.includes('생월축하') ? birthdaysIn(month) : [];
+  const bdays = p.extras.includes('생월축하') || p.felExtras.includes('생월축하') ? birthdaysIn(month) : [];
+  const bdayLine = bdays.length ? `<div class="small">🎂 ${bdays.map((m) => `${esc(m.name)}(${parse(m.birth).getDate()}일)`).join(', ')}</div>` : '';
   const head = compact
     ? `<div class="card-head"><h2>🙌 ${date === nextSunday() ? '이번 주일' : fmt(date)} 순서</h2><a href="#/sunday" class="more">월별 순서</a></div>
        <div class="muted small" style="margin-top:-6px">${fmtLong(date)}</div>`
@@ -1749,12 +1752,15 @@ function sundayCard(date, compact = false) {
             return `<li><span class="ol">${esc(o)}</span><span class="grow">${who ? esc(who) : '<span class="muted">미정</span>'}${d ? `<span class="small muted"> · ${esc(d)}</span>` : ''}${vid ? ` <a class="vlink small" href="${esc(vid)}" target="_blank" rel="noopener noreferrer">▶ 수어 영상</a>` : ''}</span></li>`;
           }).join('')}
           ${p.extras.length || p.extraNote ? `<li class="extra"><span class="ol">추가</span><span class="grow">${p.extras.map((x) => chip(x, 'ex')).join(' ')}
-            ${bdays.length ? `<div class="small">🎂 ${bdays.map((m) => `${esc(m.name)}(${parse(m.birth).getDate()}일)`).join(', ')}</div>` : ''}
+            ${p.extras.includes('생월축하') ? bdayLine : ''}
             ${p.extraNote ? `<div class="small muted">${esc(p.extraNote)}</div>` : ''}</span></li>` : ''}
         </ol></div></div>
       <div class="blk"><span class="tm">${esc(T.fellowshipTime)}</span><div class="grow"><b>${esc(T.fellowshipTitle)}</b>
         ${p.fellowship ? chip(p.fellowship, 'fel') : ''}
-        ${p.fellowshipNote ? `<div class="small muted">${esc(p.fellowshipNote)}</div>` : ''}</div></div>
+        ${p.fellowshipNote ? `<div class="small muted">${esc(p.fellowshipNote)}</div>` : ''}
+        ${p.felExtras.length || p.felExtraNote ? `<ol class="order"><li class="extra"><span class="ol">추가</span><span class="grow">${p.felExtras.map((x) => chip(x, 'ex')).join(' ')}
+          ${p.felExtras.includes('생월축하') && !p.extras.includes('생월축하') ? bdayLine : ''}
+          ${p.felExtraNote ? `<div class="small muted">${esc(p.felExtraNote)}</div>` : ''}</span></li></ol>` : ''}</div></div>
     </div>
     ${p.note ? `<div class="note small">${esc(p.note)}</div>` : ''}`;
   const tline = compact ? ['pickup', 'dropoff'].map((kind) => {
@@ -1978,12 +1984,14 @@ function sundayForm(date) {
     { name: 'extraNote', label: '추가 순서 메모', placeholder: '예: 환영 - 김OO 새가족 / 환송 - 이OO 이사' },
     { name: 'fellowship', label: `${T.fellowshipTitle} 종류`, type: 'select', options: ['', ...new Set([...T.fellowshipTypes, ...(p.fellowship ? [p.fellowship] : [])])] },
     { name: 'fellowshipNote', label: '교제 메모', placeholder: '예: 초청 대상, 장소' },
+    { name: 'felExtras', label: `${T.fellowshipTitle.replace(/\s*\(.*\)$/, '')} 추가 순서`, type: 'checks', options: [...new Set([...T.extraEvents, ...p.felExtras])] },
+    { name: 'felExtraNote', label: '교제 추가 순서 메모', placeholder: '예: 생일 케이크, 환송 - 이OO' },
     { name: 'note', label: '기타 메모', type: 'textarea', rows: 2 },
   );
   const values = {
     mode: p.off ? '특별 일정' : '평소대로',
     meetNote: p.meetNote, extras: p.extras, extraNote: p.extraNote,
-    fellowship: p.fellowship, fellowshipNote: p.fellowshipNote, note: p.note,
+    fellowship: p.fellowship, fellowshipNote: p.fellowshipNote, felExtras: p.felExtras, felExtraNote: p.felExtraNote, note: p.note,
     interp: personsFor(date, '통역'),
   };
   order.forEach((o, i) => { values[`p${i}`] = personsFor(date, o); values[`d${i}`] = p.details[o] || ''; });
@@ -1997,7 +2005,7 @@ function sundayForm(date) {
       order.forEach((o, i) => { if (d[`d${i}`]) details[o] = d[`d${i}`]; });
       await saveSunday(date, {
         planned: true, off: d.mode !== '평소대로', details, extras: d.extras, extraNote: d.extraNote,
-        fellowship: d.fellowship, fellowshipNote: d.fellowshipNote, meetNote: d.meetNote, note: d.note,
+        fellowship: d.fellowship, fellowshipNote: d.fellowshipNote, felExtras: d.felExtras, felExtraNote: d.felExtraNote, meetNote: d.meetNote, note: d.note,
       });
       // 담당자는 역할표(roles)와 같은 데이터로 저장
       for (const role of roleList) {
